@@ -13,12 +13,16 @@ test('dashboard renders both target guides and independent rounds using mocked e
   const doc={getElementById:id=>ids.get(id),addEventListener(){}};
   class Clock extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
   const ws=class{constructor(){this.readyState=0;}close(){}};
-  let holdNewPoly=false;
+  let holdNewPoly=false,webFallback=false;
   const fetch=async url=>{
     if(url.includes('gamma-api.polymarket.com')){
       const slug=url.split('/').at(-1),parts=slug.match(/btc-updown-(5|15)m-(\d+)/),h=Number(parts[1]),start=Number(parts[2])*1000,end=start+h*minute;
       const entry=92503+(start-base)/minute*20+(h===15?2:0);
       return {ok:true,json:async()=>({slug,endDate:new Date(end).toISOString(),eventMetadata:holdNewPoly&&start>base?{}:{priceToBeat:entry,...(now>=end?{finalPrice:92490}:{})}})};
+    }
+    if(url.includes('polymarket.com/api/crypto/crypto-price')){
+      const query=new URL(url).searchParams,start=Date.parse(query.get('eventStartTime')),h=query.get('variant')==='fiveminute'?5:15;
+      return {ok:true,json:async()=>webFallback?{openPrice:92503+(start-base)/minute*20+(h===15?2:0),timestamp:now,completed:false,incomplete:true}:{}};
     }
     if(url.includes('external-api.kalshi.com')){
       const end=(Number(url.match(/min_close_ts=(\d+)/)[1])+1)*1000;
@@ -31,7 +35,7 @@ test('dashboard renders both target guides and independent rounds using mocked e
     return {ok:true,json:async()=>url.includes('/candles')?rows:{price:String(92500+(now-base)/minute*20),time:new Date(now).toISOString(),trade_id:Math.floor(now/1000)}};
   };
   function load(){
-    const sandbox=vm.createContext({Date:Clock,document:doc,window:{addEventListener(){}},location:{hostname:'test.github.io',protocol:'https:'},devicePixelRatio:1,WebSocket:ws,fetch,AbortController,performance,console,setInterval(){},setTimeout(){},clearTimeout(){},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
+    const sandbox=vm.createContext({Date:Clock,document:doc,window:{addEventListener(){}},URL,location:{hostname:'test.github.io',protocol:'https:'},devicePixelRatio:1,WebSocket:ws,fetch,AbortController,performance,console,setInterval(){},setTimeout(){},clearTimeout(){},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
     vm.runInContext(read('model.js'),sandbox);vm.runInContext(read('market-targets.js'),sandbox);vm.runInContext(read('app.js'),sandbox);
     return sandbox;
   }
@@ -45,6 +49,11 @@ test('dashboard renders both target guides and independent rounds using mocked e
   assert.ok(strokes.includes('#f2a05b'));
   assert.ok(strokes.includes('#53c9ff'));assert.ok(strokes.includes('#c694ff'));
   assert.ok(ids.get('chartStatus').textContent.includes('candles'));
+  ids.get('marketSelect').value='Polymarket|5';run(s,'syncManualTarget()');
+  ids.get('manualPrice').value='92506';ids.get('manualApply').onclick();
+  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,506.00'));
+  assert.equal(run(s,"marketState.rounds[Markets.active(Date.now())[0].id].entry"),92503);
+  ids.get('manualClear').onclick();assert.ok(ids.get('targetLegend').innerHTML.includes('$92,503.00'));
   // Drive actual app trade processing and model indicators, not prefilled UI.
   for(let i=2;i<=4;i++){now=base+i*1000;run(s,"trade(92600,Date.now(),'Coinbase',"+(100+i)+");render()");}
   assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,2);assert.equal((ids.get('marketForecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,3);
@@ -62,8 +71,9 @@ test('dashboard renders both target guides and independent rounds using mocked e
   assert.ok(ids.get('targetLegend').innerHTML.includes('Waiting for provider'));
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
   assert.ok(ids.get('marketStats').innerHTML.includes('1'),'official final outcome counted');
-  holdNewPoly=false;await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
+  webFallback=true;await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,603.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
+  assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[0].id].source'),'Polymarket page');
   assert.ok(ids.get('stats').innerHTML.includes('1 CORRECT'));assert.ok(ids.get('lockStats').innerHTML.includes('1 CORRECT'));assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,1);
   s=load();await new Promise(setImmediate);run(s,'render();draw()');
   assert.equal(run(s,'state.pending.length'),2);

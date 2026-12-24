@@ -22,6 +22,27 @@
     const end=s.target/1000;
     return 'https://external-api.kalshi.com/trade-api/v2/markets?series_ticker=KXBTC15M&min_close_ts='+(end-1)+'&max_close_ts='+(end+1)+'&limit=20';
   }
+  function webPriceUrl(s){
+    const iso=t=>new Date(t).toISOString().replace('.000Z','Z');
+    return 'https://polymarket.com/api/crypto/crypto-price?symbol=BTC&variant='+(s.h===5?'fiveminute':'fifteen')+'&eventStartTime='+encodeURIComponent(iso(s.time))+'&endDate='+encodeURIComponent(iso(s.target));
+  }
+  function kalshiAlternate(s){return url(s).replace('external-api.kalshi.com','api.elections.kalshi.com');}
+  function parseWebPrice(s,data,now){
+    if(!s||s.market!=='Polymarket'||now<s.time||!data||typeof data!=='object')return null;
+    // The public market page endpoint is window-specific. It may mark a live
+    // window incomplete while the opening price is already available.
+    // Reject a timestamp from a different/pre-opening window or a future response.
+    const timestamp=n(data.timestamp);
+    if(timestamp!==null&&(timestamp<s.time||timestamp>now+15000))return null;
+    const start=date(data.eventStartTime??data.startTime),end=date(data.endDate??data.endTime);
+    if(Number.isFinite(start)&&start!==s.time||Number.isFinite(end)&&end!==s.target)return null;
+    if(data.symbol&&String(data.symbol).toUpperCase()!=='BTC')return null;
+    const variant=s.h===5?'fiveminute':'fifteen';
+    if(data.variant&&data.variant!==variant)return null;
+    const entry=positive(data.openPrice);
+    const exit=now>=s.target&&data.completed===true&&data.incomplete!==true?positive(data.closePrice):null;
+    return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual:entry!==null&&exit!==null?(exit>=entry?1:-1):null,source:'Polymarket page',sourceRank:1};
+  }
   function parse(s,data,now){
     if(!s||now<s.time)return null;
     if(s.market==='Polymarket'){
@@ -35,7 +56,7 @@
       const entry=positive(meta.priceToBeat??meta.price_to_beat);
       const exit=now>=s.target?positive(meta.finalPrice??meta.final_price):null;
       const actual=entry!==null&&exit!==null?(exit>=entry?1:-1):null;
-      return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual};
+      return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual,source:'Gamma',sourceRank:2};
     }
     const candidates=Array.isArray(data?.markets)?data.markets:[data?.market].filter(Boolean);
     const valid=candidates.filter(m=>typeof m?.ticker==='string'&&m.ticker.startsWith('KXBTC15M-')&&date(m.close_time)===s.target);
@@ -47,11 +68,30 @@
     const settled=now>=s.target&&['settled','finalized'].includes(market.status);
     const actual=settled?(market.result==='yes'?1:market.result==='no'?-1:null):null;
     const exit=settled?positive(market.expiration_value):null;
-    return {...s,marketId:market.ticker,link:'https://kalshi.com/markets/kxbtc15m/'+encodeURIComponent(market.ticker.toLowerCase()),entry,actual,exit};
+    return {...s,marketId:market.ticker,link:'https://kalshi.com/markets/kxbtc15m/'+encodeURIComponent(market.ticker.toLowerCase()),entry,actual,exit,source:'Kalshi API',sourceRank:2};
   }
-  async function fetchTarget(s,get,now=Date.now()){
-    const raw=await get(url(s));
-    return parse(s,raw,now);
+  async function fetchTarget(s,get,now=Date.now(),onPartial=()=>{}){
+    if(s.market==='Kalshi'){
+      let first=null,firstError=null;
+      try{first=parse(s,await get(url(s)),now);if(first?.entry!==null&&first?.entry!==undefined){onPartial(first);return first;}}catch(e){firstError=e;}
+      try{const second=parse(s,await get(kalshiAlternate(s)),now);if(second?.entry!==null&&second?.entry!==undefined)onPartial(second);return second||first;}catch(e){if(first)return first;throw firstError||e;}
+    }
+    // These reads are independent: an available opening price is emitted at
+    // once even when the other endpoint is missing, delayed or blocked.
+    const sources=[{uri:url(s),parser:parse},{uri:webPriceUrl(s),parser:parseWebPrice}];
+    const results=await Promise.allSettled(sources.map(async src=>{
+      const result=src.parser(s,await get(src.uri),now);
+      if(now<s.target&&result?.entry!==null&&result?.entry!==undefined)onPartial(result);
+      return result;
+    }));
+    const data=results.filter(r=>r.status==='fulfilled').map(r=>r.value).filter(Boolean);
+    if(!data.length&&results.every(r=>r.status==='rejected'))throw results[0].reason;
+    const valid=data.filter(r=>r.entry!==null);
+    // Prefer the final outcome when available, then canonical Gamma metadata.
+    valid.sort((a,b)=>(b.sourceRank||0)-(a.sourceRank||0));
+    const best=valid[0];if(!best)return data[0]||null;
+    const completed=valid.find(r=>r.actual!==null&&Math.abs(r.entry-best.entry)<1e-7);
+    return best.actual===null&&completed?{...best,actual:completed.actual,exit:completed.exit}:best;
   }
   const empty=()=>({correct:0,incorrect:0,expired:0,invalidated:0});
   function init(){return {version:1,rounds:{},stats:Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:empty(),lock:empty()}])),history:[]};}
@@ -87,15 +127,18 @@
     let r=state.rounds[s.id],changed=false;
     if(!r&&state.history.some(x=>x.id===s.id&&x.actual!==null&&x.actual!==undefined))return false;
     if(r&&r.marketId!==data.marketId&&!r.manual)return false;
+    const rank=Number.isFinite(data.sourceRank)?data.sourceRank:2,priorRank=r?.manual?0:r?(r.sourceRank??2):0;
+    if(r&&rank<priorRank&&Math.abs(r.entry-data.entry)>1e-7)return false;
     if(r&&Math.abs(r.entry-data.entry)>1e-7){
       // Never silently move an already used reference. Archive the affected
       // calls without scoring them against a different price.
       finish(state,r,null,null,now,'INVALIDATED');r=null;changed=true;
     }
+    if(r&&rank>priorRank){r.sourceRank=rank;r.source=data.source||r.source;changed=true;}
     if(!r&&now>=s.target)return changed;
     if(r?.manual){r.manual=false;r.marketId=data.marketId;r.verifiedAt=now;r.link=s.market==='Polymarket'?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m';changed=true;}
     if(!r){
-      r=state.rounds[s.id]={...s,marketId:data.marketId,link:s.market==='Polymarket'?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m/'+encodeURIComponent(data.marketId.toLowerCase()),entry:positive(data.entry),publishedAt:now,verifiedAt:now,manual:false,venue:null,prediction:null,lock:null,flips:[],flipCount:0,lastDirection:0};changed=true;
+      r=state.rounds[s.id]={...s,marketId:data.marketId,link:s.market==='Polymarket'?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m/'+encodeURIComponent(data.marketId.toLowerCase()),entry:positive(data.entry),publishedAt:now,verifiedAt:now,manual:false,source:data.source||s.market,sourceRank:rank,venue:null,prediction:null,lock:null,flips:[],flipCount:0,lastDirection:0};changed=true;
     }
     if(now>=r.target&&(data.actual===1||data.actual===-1)){
       finish(state,r,data.actual,positive(data.exit),now,null);changed=true;
@@ -130,5 +173,5 @@
     r.venue=obs.venue;r.prediction={direction:f.direction,at:obs.now,agreement:f.agreement,price:obs.price,result:'PENDING'};
     if(!r.lastDirection)r.lastDirection=f.direction;return true;
   }
-  return {M,RECOVERY,markets,spec,active,label,key,url,parse,fetchTarget,init,restore,ingest,manualTarget,expire,adjusted,updatePrediction};
+  return {M,RECOVERY,markets,spec,active,label,key,url,webPriceUrl,kalshiAlternate,parse,parseWebPrice,fetchTarget,init,restore,ingest,manualTarget,expire,adjusted,updatePrediction};
 });

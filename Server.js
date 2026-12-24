@@ -4,13 +4,29 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
 const {WebSocketServer}=WebSocket,MarketTargets=require('./market-targets');
 const env=process.env,token=env.DASHBOARD_TOKEN||'',origin=env.ALLOWED_ORIGIN||'';
 if((env.KALSHI_API_KEY_ID||env.POLYMARKET_UP_ASSET_ID||env.ALPACA_API_KEY)&&!token)throw Error('Set a private DASHBOARD_TOKEN before enabling optional feeds.');
-const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/model.js':'model.js','/market-targets.js':'market-targets.js','/style.css':'style.css','/legacy-index.html':'legacy-index.html'};
+const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/model.js':'model.js','/market-targets.js':'market-targets.js','/music.js':'music.js','/assets/classical-focus.mp3':'assets/classical-focus.mp3','/style.css':'style.css','/legacy-index.html':'legacy-index.html'};
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/health'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true}));return;}
   const file=files[url.pathname];if(!file){res.writeHead(404);res.end('Not found');return;}
-  res.setHeader('Content-Type',file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript');
-  const stream=fs.createReadStream(path.join(__dirname,file));stream.on('error',()=>{if(!res.headersSent)res.writeHead(500);res.end('Unable to read dashboard file');});stream.pipe(res);
+  const full=path.join(__dirname,file),isMusic=file.endsWith('.mp3');
+  res.setHeader('Content-Type',isMusic?'audio/mpeg':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript');
+  // Safari and other mobile audio players use byte-range requests.
+  let options;
+  if(isMusic){
+    let size;try{size=fs.statSync(full).size;}catch{res.writeHead(404);res.end('Music unavailable');return;}
+    res.setHeader('Accept-Ranges','bytes');res.setHeader('Cache-Control','public, max-age=86400');
+    const range=req.headers.range;
+    if(range){
+      const match=/^bytes=(\d*)-(\d*)$/.exec(range);let start,end;
+      if(match&&match[1]){start=Number(match[1]);end=match[2]?Math.min(Number(match[2]),size-1):size-1;}
+      else if(match&&match[2]){start=Math.max(0,size-Number(match[2]));end=size-1;}
+      if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start||start>=size){res.writeHead(416,{'Content-Range':'bytes */'+size});res.end();return;}
+      res.statusCode=206;res.setHeader('Content-Range','bytes '+start+'-'+end+'/'+size);res.setHeader('Content-Length',end-start+1);options={start,end};
+    }else res.setHeader('Content-Length',size);
+  }
+  if(req.method==='HEAD'){res.end();return;}
+  const stream=fs.createReadStream(full,options);stream.on('error',()=>{if(!res.headersSent)res.writeHead(500);res.end('Unable to read dashboard file');});stream.pipe(res);
 });
 const wss=new WebSocketServer({noServer:true,maxPayload:4096}),clients=new Set(),sources={};
 const equal=(a,b)=>{const x=Buffer.from(String(a)),y=Buffer.from(String(b));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
@@ -19,22 +35,28 @@ server.on('upgrade',(req,socket,head)=>{
   wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws));
 });
 const targetCache=new Map();
-async function officialTarget(s){
+async function officialTarget(s,onPartial){
   const now=Date.now(),cached=targetCache.get(s.id);
-  if(cached&&now-cached.at<4000)return cached.promise;
-  const promise=MarketTargets.fetchTarget(s,async url=>{const response=await fetch(url,{signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});if(!response.ok)throw Error('Provider HTTP '+response.status);return response.json();},now)
-    .then(data=>({id:s.id,data})).catch(()=>({id:s.id,error:true}));
-  targetCache.set(s.id,{at:now,promise});if(targetCache.size>150)targetCache.delete(targetCache.keys().next().value);return promise;
+  if(cached&&(cached.pending||now-cached.at<4000)){
+    if(cached.pending){cached.listeners.add(onPartial);for(const item of cached.partial)onPartial(item);}
+    return cached.promise;
+  }
+  const record={at:now,pending:true,listeners:new Set([onPartial]),partial:[]};
+  const emit=data=>{const item={id:s.id,data,done:false};record.partial.push(item);for(const fn of record.listeners)fn(item);};
+  record.promise=MarketTargets.fetchTarget(s,async url=>{const response=await fetch(url,{signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});if(!response.ok)throw Error('Provider HTTP '+response.status);return response.json();},now,emit)
+    .then(data=>({id:s.id,data,done:true})).catch(()=>({id:s.id,error:true,done:true})).finally(()=>{record.pending=false;record.listeners.clear();record.at=Date.now();});
+  targetCache.set(s.id,record);if(targetCache.size>150)targetCache.delete(targetCache.keys().next().value);return record.promise;
 }
 function enableTargets(ws){
-  let last=0,busy=false;
+  let last=0;const busy=new Set();
+  const send=item=>{if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'market_targets',items:[item]}));};
   ws.on('message',async raw=>{
     try{
-      const message=JSON.parse(raw),now=Date.now();if(message.type!=='market_targets'||busy||now-last<2500||!Array.isArray(message.requests))return;
-      const requested=message.requests.slice(0,8).map(x=>MarketTargets.spec(x?.market,x?.h,x?.time)).filter(s=>s&&s.time<=now&&s.target>=now-MarketTargets.RECOVERY);
-      if(!requested.length)return;last=now;busy=true;
-      try{await Promise.all(requested.map(async s=>{const item=await officialTarget(s);if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'market_targets',items:[item]}));}));}finally{busy=false;}
-    }catch{busy=false;}
+      const message=JSON.parse(raw),now=Date.now();if(message.type!=='market_targets'||now-last<700||!Array.isArray(message.requests))return;
+      const requested=message.requests.slice(0,8).map(x=>MarketTargets.spec(x?.market,x?.h,x?.time)).filter(s=>s&&s.time<=now&&s.target>=now-MarketTargets.RECOVERY&&!busy.has(s.id));
+      if(!requested.length)return;last=now;
+      await Promise.all(requested.map(async s=>{busy.add(s.id);try{send(await officialTarget(s,send));}finally{busy.delete(s.id);}}));
+    }catch{ /* Invalid request or disconnected client. */ }
   });
 }
 wss.on('connection',ws=>{

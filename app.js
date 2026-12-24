@@ -14,8 +14,10 @@ try{
   }
 }catch{storageOK=false;}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state));storageOK=true;}catch{storageOK=false;}}
-let marketState=Markets.init(),marketTrackers={},marketStatus={},marketBusy=false,marketCursor=0,marketAnnounced={},marketLastPoll=0,manualSlotId='';
+let marketState=Markets.init(),marketTrackers={},marketStatus={},marketCursor=0,marketAnnounced={},marketPolls=new Map(),marketRequests=new Map(),backendCooldownUntil=0,manualSlotId='',chartCorrections={};
+try{chartCorrections=JSON.parse(localStorage.getItem('btcChartCorrections_v1')||'{}')||{};}catch{}
 try{marketState=Markets.restore(JSON.parse(localStorage.getItem(MARKET_KEY)||'null'));}catch{}
+function saveCorrections(){try{localStorage.setItem('btcChartCorrections_v1',JSON.stringify(chartCorrections));}catch{storageOK=false;}}
 function saveMarkets(){try{localStorage.setItem(MARKET_KEY,JSON.stringify(marketState));}catch{storageOK=false;}}
 function ingestTargets(items){
   let changed=false;const now=Date.now();
@@ -27,20 +29,37 @@ function ingestTargets(items){
   if(changed){saveMarkets();dirty=true;recalc();}
 }
 async function refreshMarketTargets(force=false){
-  const now=Date.now();if(marketBusy||(!force&&now-marketLastPoll<3000))return;marketLastPoll=now;
+  const now=Date.now();
   if(Markets.expire(marketState,now)){saveMarkets();dirty=true;}
   const current=Markets.active(now),old=Object.values(marketState.rounds).filter(r=>r.target<=now);
   const tail=old.length?Array.from({length:Math.min(4,old.length)},(_,i)=>old[(marketCursor+i)%old.length]):[];
   marketCursor+=tail.length;
-  const requests=[...current,...tail.map(r=>Markets.spec(r.market,r.h,r.time))];const requestedIds=new Set(requests.map(s=>s.id));for(const id of Object.keys(marketStatus))if(!requestedIds.has(id))delete marketStatus[id];
-  if(backend?.readyState===1&&$('backendStatus').textContent==='Authenticated'){
-    try{backend.send(JSON.stringify({type:'market_targets',requests}));return;}catch{}
+  const requests=[...current,...tail.map(r=>Markets.spec(r.market,r.h,r.time))];
+  const currentIds=new Set(current.map(s=>s.id)),wanted=new Set([...currentIds,...old.map(r=>r.id)]);
+  let corrected=false;for(const id of Object.keys(chartCorrections))if(!currentIds.has(id)){delete chartCorrections[id];corrected=true;}
+  if(corrected){saveCorrections();dirty=true;}
+  for(const id of Object.keys(marketStatus))if(!wanted.has(id))delete marketStatus[id];
+  for(const id of marketPolls.keys())if(!wanted.has(id))marketPolls.delete(id);
+  for(const [id,p] of marketRequests)if(!wanted.has(id)||now-p.at>19000){if(wanted.has(id)&&p.backend)backendCooldownUntil=now+30000;marketRequests.delete(id);}
+  const due=requests.filter(r=>{
+    const record=marketState.rounds[r.id],delay=r.target<=now?10000:!record||record.manual?2500:15000;
+    return !marketRequests.has(r.id)&&(force||now-(marketPolls.get(r.id)||0)>=delay);
+  });
+  if(!due.length)return;
+  status('targetSync','Automatic target check · '+fmt(now));
+  const viaBackend=now>=backendCooldownUntil&&backend?.readyState===1&&$('backendStatus').textContent==='Authenticated';
+  for(const s of due){marketPolls.set(s.id,now);marketRequests.set(s.id,{at:now,backend:viaBackend});if(!marketState.rounds[s.id])marketStatus[s.id]='Checking provider automatically…';}
+  if(viaBackend){
+    try{backend.send(JSON.stringify({type:'market_targets',requests:due}));return;}catch{for(const s of due)marketRequests.set(s.id,{at:now,backend:false});}
   }
-  marketBusy=true;
-  try{
-    await Promise.all(requests.map(async r=>{try{ingestTargets([{id:r.id,data:await Markets.fetchTarget(r,json,Date.now())}]);}catch{ingestTargets([{id:r.id,error:true}]);}}));
-  }finally{marketBusy=false;}
+  await Promise.all(due.map(async r=>{
+    const token=marketRequests.get(r.id),emit=data=>ingestTargets([{id:r.id,data}]);
+    try{emit(await Markets.fetchTarget(r,json,Date.now(),emit));}
+    catch{ingestTargets([{id:r.id,error:true}]);}
+    finally{if(marketRequests.get(r.id)===token)marketRequests.delete(r.id);}
+  }));
 }
+function releaseBackendRequests(){for(const [id,p] of marketRequests)if(p.backend){marketRequests.delete(id);marketPolls.delete(id);}}
 function updateMarketPredictions(){
   if(!alertFresh()){marketTrackers={};return;}
   let changed=false;
@@ -183,7 +202,7 @@ function connectBTC(){
   ws.onerror=()=>ws.close();ws.onclose=()=>{wsTimer=setTimeout(connectBTC,5000);};
 }
 function connectBackend(){
-  const generation=++backendGeneration;clearTimeout(backendTimer);if(backend)backend.close();sources={};
+  const generation=++backendGeneration;clearTimeout(backendTimer);if(backend)backend.close();releaseBackendRequests();sources={};
   const raw=$('backendUrl').value.trim(),token=$('backendToken').value;
   if(!raw){status('backendStatus','Optional backend not connected');return;}
   let url;try{url=new URL(raw);if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash)throw Error();if(url.protocol==='http:'&&!['localhost','127.0.0.1'].includes(url.hostname))throw Error();url.protocol=url.protocol==='https:'?'wss:':'ws:';url.pathname='/ws';}catch{status('backendStatus','Enter an HTTPS backend address');return;}
@@ -191,9 +210,9 @@ function connectBackend(){
   status('backendStatus','Connecting…');
   try{backend=new WebSocket(url);}catch{status('backendStatus','Unable to open backend');return;}
   backend.onopen=()=>{if(generation===backendGeneration)backend.send(JSON.stringify({type:'auth',token}));};
-  backend.onmessage=e=>{if(generation!==backendGeneration)return;try{const m=JSON.parse(e.data);if(m.type==='snapshot'){sources=m.sources||{};status('backendStatus','Authenticated');marketLastPoll=0;refreshMarketTargets();}else if(m.type==='source')sources[m.name]=m.data;else if(m.type==='market_targets')ingestTargets(m.items);recalc();}catch{}};
+  backend.onmessage=e=>{if(generation!==backendGeneration)return;try{const m=JSON.parse(e.data);if(m.type==='snapshot'){sources=m.sources||{};status('backendStatus','Authenticated');backendCooldownUntil=0;releaseBackendRequests();refreshMarketTargets(true);}else if(m.type==='source')sources[m.name]=m.data;else if(m.type==='market_targets'){ingestTargets(m.items);for(const item of m.items||[])if(item.done!==false&&marketRequests.get(item.id)?.backend)marketRequests.delete(item.id);}recalc();}catch{}};
   backend.onerror=()=>{if(generation===backendGeneration)status('backendStatus','Backend connection error');};
-  backend.onclose=e=>{if(generation!==backendGeneration)return;sources={};status('backendStatus',e.code===1008?'Authentication failed — check token':'Disconnected — retrying');if(e.code!==1008)backendTimer=setTimeout(connectBackend,5000);};
+  backend.onclose=e=>{if(generation!==backendGeneration)return;sources={};releaseBackendRequests();refreshMarketTargets(true);status('backendStatus',e.code===1008?'Authentication failed — check token':'Disconnected — retrying');if(e.code!==1008)backendTimer=setTimeout(connectBackend,5000);};
 }
 function signal(d){return d===1?'BUY UP':d===-1?'BUY DOWN':'HOLD';}
 function dirName(d){return d===1?'UP':d===-1?'DOWN':'HOLD';}
@@ -207,13 +226,13 @@ function render(){
   const rounds=H.map(h=>Model.roundContext(state,h,confirmed,now,venue));
   const compact=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'});
   const roundLabel=r=>compact.format(r.start)+' – '+compact.format(r.target)+' ET';
-  const official=Markets.active(now).map(s=>({spec:s,record:marketState.rounds[s.id]}));
+  const official=Markets.active(now).map(s=>({spec:s,record:marketState.rounds[s.id],correction:chartCorrections[s.id]}));
   const marketClass=s=>s.market==='Kalshi'?'kalshi':String(s.h);
-  $('targetLegend').innerHTML=official.map(({spec:s,record:r})=>'<div class="target-chip"><span class="target-swatch target-'+marketClass(s)+'"></span><div><small>'+esc(Markets.label(s))+' price to beat</small><b>'+money(r?.entry)+'</b><small>'+esc(r?(r.manual?'User-entered · unverified':'Official market target'):marketStatus[s.id]||'Waiting for official target')+'</small></div></div>').join('');
+  $('targetLegend').innerHTML=official.map(({spec:s,record:r,correction:c})=>'<div class="target-chip"><span class="target-swatch target-'+marketClass(s)+'"></span><div><small>'+esc(Markets.label(s))+' price to beat</small><b>'+money(Number.isFinite(c)?c:r?.entry)+'</b><small>'+esc(Number.isFinite(c)?'Chart correction · official '+money(r?.entry):r?(r.manual?'User-entered · unverified':(r.source||'Provider')+' target'):marketStatus[s.id]||'Waiting for official target')+'</small></div></div>').join('');
   $('marketForecast').innerHTML=official.map(({spec:s,record:r})=>{
     const sec=Math.max(0,Math.ceil((s.target-now)/1000)),f=r&&fresh()?Markets.adjusted(forecasts[s.h],r,price,now):null,l=r?.lock,flip=r?.flips?.at(-1),gap=r&&fresh()?price-r.entry:null;
     const link=r?.link||(s.slug?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m');
-    return '<section class="panel round-panel"><div class="sectiontop"><h2>'+esc(Markets.label(s))+' prediction</h2><span class="target-swatch target-'+marketClass(s)+'"></span></div><small>'+fmt(s.time)+' → '+fmt(s.target)+'</small><div class="target-price">'+money(r?.entry)+'</div><small>'+esc(r?(r.manual?'User-entered price · unverified':'Official price to beat'):marketStatus[s.id]||'Waiting for provider target')+'</small><div class="row"><span>Contract closes</span><span>'+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'</span></div><div class="signal '+cls(f?.direction)+'">'+(f?dirName(f.direction):'WAITING')+'</div><small>Spot-based model outlook'+(f?' · '+f.agreement+'% agreement':'')+'; not the official benchmark reading</small><div class="row"><span>Spot vs official target (proxy)</span><span class="'+cls(gap===null?0:Math.sign(gap))+'">'+(gap===null?'—':(gap>=0?'+':'−')+money(Math.abs(gap)))+'</span></div><div class="row"><span>Recorded prediction</span><span>'+ (r?.prediction?dirName(r.prediction.direction)+' · '+fmt(r.prediction.at):'—')+'</span></div><div class="lock-banner '+(l?'is-locked '+cls(l.direction):'lock-watch')+'"><b>'+(l?'HIGH AGREEMENT LOCK · '+dirName(l.direction):'WATCHING FOR LOCK')+'</b><small>'+(l?fmt(l.at)+' · '+l.agreement+'% model agreement':'Requires verified target and sustained spot-based model agreement')+'</small>'+(!alertFresh()||r?.venue&&r.venue!==venue?'<small>Live signals paused — waiting for fresh same-venue trades.</small>':'')+'</div>'+(flip?'<div class="flip-alert"><b>FLIP ALERT · '+dirName(flip.from)+' → '+dirName(flip.to)+'</b><small>'+fmt(flip.at)+' · '+r.flipCount+' this round</small>'+(l&&r.lastDirection===-l.direction?'<strong>Live direction opposes recorded lock.</strong>':'')+'</div>':'')+'<a href="'+esc(link)+'" target="_blank" rel="noopener">View market</a></section>';
+    return '<section class="panel round-panel"><div class="sectiontop"><h2>'+esc(Markets.label(s))+' prediction</h2><span class="target-swatch target-'+marketClass(s)+'"></span></div><small>'+fmt(s.time)+' → '+fmt(s.target)+'</small><div class="target-price">'+money(r?.entry)+'</div><small>'+esc(r?(r.manual?'User-entered price · unverified':'Official price to beat · '+(r.source||s.market)):marketStatus[s.id]||'Waiting for provider target')+'</small><div class="row"><span>Contract closes</span><span>'+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'</span></div><div class="signal '+cls(f?.direction)+'">'+(f?dirName(f.direction):'WAITING')+'</div><small>Spot-based model outlook'+(f?' · '+f.agreement+'% agreement':'')+'; not the official benchmark reading</small><div class="row"><span>Spot vs official target (proxy)</span><span class="'+cls(gap===null?0:Math.sign(gap))+'">'+(gap===null?'—':(gap>=0?'+':'−')+money(Math.abs(gap)))+'</span></div><div class="row"><span>Recorded prediction</span><span>'+ (r?.prediction?dirName(r.prediction.direction)+' · '+fmt(r.prediction.at):'—')+'</span></div><div class="lock-banner '+(l?'is-locked '+cls(l.direction):'lock-watch')+'"><b>'+(l?'HIGH AGREEMENT LOCK · '+dirName(l.direction):'WATCHING FOR LOCK')+'</b><small>'+(l?fmt(l.at)+' · '+l.agreement+'% model agreement':'Requires verified target and sustained spot-based model agreement')+'</small>'+(!alertFresh()||r?.venue&&r.venue!==venue?'<small>Live signals paused — waiting for fresh same-venue trades.</small>':'')+'</div>'+(flip?'<div class="flip-alert"><b>FLIP ALERT · '+dirName(flip.from)+' → '+dirName(flip.to)+'</b><small>'+fmt(flip.at)+' · '+r.flipCount+' this round</small>'+(l&&r.lastDirection===-l.direction?'<strong>Live direction opposes recorded lock.</strong>':'')+'</div>':'')+'<a href="'+esc(link)+'" target="_blank" rel="noopener">View market</a></section>';
   }).join('');
   syncManualTarget(now);
   const officialStats=Markets.markets.map(([m,h])=>{const s=marketState.stats[Markets.key(m,h)];return '<div class="metric"><small>'+esc(m)+' '+h+'m official results</small><b>'+s.prediction.correct+' / '+s.prediction.incorrect+'</b><small>Correct / incorrect predictions</small><div class="row"><span>Locks correct / incorrect</span><span>'+s.lock.correct+' / '+s.lock.incorrect+'</span></div><small>'+(s.prediction.expired+s.lock.expired)+' unavailable outcomes · '+(s.prediction.invalidated+s.lock.invalidated)+' invalidated by provider revision</small></div>';}).join('');
@@ -269,17 +288,20 @@ function syncManualTarget(now=Date.now()){
   const s=selectedManualSlot(now);if(!s)return;
   if(manualSlotId!==s.id){manualSlotId=s.id;$('manualPrice').value='';status('manualFeedback','');}
   const r=marketState.rounds[s.id];
-  $('manualApply').disabled=!!(r&&!r.manual);
-  status('manualWindow',Markets.label(s)+' · '+fmt(s.time)+' → '+fmt(s.target)+(r&&!r.manual?' · Official target received.':' · Enter the price displayed by the provider.'));
+  $('manualApply').disabled=false;$('manualClear').disabled=!Object.hasOwn(chartCorrections,s.id);
+  status('manualWindow',Markets.label(s)+' · '+fmt(s.time)+' → '+fmt(s.target)+(r&&!r.manual?' · Official target '+money(r.entry)+'; correction affects the graph only.':' · Enter the price displayed by the provider.'));
 }
 $('marketSelect').onchange=()=>{manualSlotId='';syncManualTarget();};
 $('manualApply').onclick=()=>{
   const now=Date.now(),s=selectedManualSlot(now),value=$('manualPrice').value.trim();
   if(!s||s.id!==manualSlotId){syncManualTarget(now);return;}
   if(!value||!Number.isFinite(Number(value))||Number(value)<=0){status('manualFeedback','Enter a valid positive BTC dollar price.');return;}
+  const official=marketState.rounds[s.id];
+  if(official&&!official.manual){chartCorrections[s.id]=Number(value);saveCorrections();dirty=true;render();draw();status('manualFeedback','Graph line corrected for this round only. Official predictions and settlement stay unchanged.');return;}
   if(Markets.manualTarget(marketState,s,Number(value),now)){delete marketTrackers[s.id];saveMarkets();dirty=true;recalc();render();status('manualFeedback','User-entered target applied for this round only; awaiting provider verification.');}
   else status('manualFeedback','Target unchanged or already verified.');
 };
+$('manualClear').onclick=()=>{const s=selectedManualSlot();if(!s||!Object.hasOwn(chartCorrections,s.id))return;delete chartCorrections[s.id];saveCorrections();dirty=true;render();draw();status('manualFeedback','Graph correction cleared. Using automatic target.');};
 function draw(){
   const canvas=$('chart'),rect=canvas.getBoundingClientRect(),w=rect.width,h=rect.height;if(!w||!h)return;
   const d=Math.min(devicePixelRatio||1,3),pw=Math.round(w*d),ph=Math.round(h*d);
@@ -287,8 +309,21 @@ function draw(){
   const ctx=canvas.getContext('2d');if(!ctx)return;ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);
   const data=candles.slice(-Number($('range').value)).filter(validC);
   status('chartStatus',data.length?data.length+' one-minute '+venue+' candles · '+(fresh()?'live':'last available (stale)'):'Waiting for real candles; no simulated prices.');
-  if(!data.length){ctx.fillStyle='#9caabd';ctx.font='13px system-ui';ctx.fillText('Waiting for market data…',15,h/2);return;}
-  const now=Date.now(),active=Markets.active(now).map(s=>marketState.rounds[s.id]).filter(r=>r&&Number.isFinite(r.entry)).map(r=>({...r,price:r.entry,start:r.time}));
+  const now=Date.now(),active=Markets.active(now).map(s=>marketState.rounds[s.id]).filter(r=>r&&Number.isFinite(r.entry)).map(r=>({...r,price:Number.isFinite(chartCorrections[r.id])?chartCorrections[r.id]:r.entry,start:r.time}));
+  if(!data.length){
+    // Show published targets even when the separate spot-candle feed is blocked.
+    // Do not invent candlesticks or a current BTC price.
+    ctx.fillStyle='#9caabd';ctx.font='12px system-ui';ctx.fillText('Waiting for spot candles…',12,19);
+    if(active.length){
+      const values=active.map(r=>r.price),lo=Math.min(...values),hi=Math.max(...values),pad=Math.max((hi-lo)*.15,1);
+      for(const target of active){
+        const y=h-21-(target.price-lo+pad)/(hi-lo+2*pad)*(h-49);
+        const color=target.market==='Kalshi'?'#f2a05b':target.h===5?'#53c9ff':'#c694ff';
+        ctx.strokeStyle=color;ctx.fillStyle=color;ctx.setLineDash(target.market==='Kalshi'?[3,5]:target.h===5?[7,4]:[]);
+        ctx.beginPath();ctx.moveTo(8,y);ctx.lineTo(w-82,y);ctx.stroke();ctx.setLineDash([]);ctx.fillText(target.price.toFixed(2),w-77,y+3);
+      }
+    }return;
+  }
   const activeIds=new Set(active.map(r=>r.id)),histories=marketState.history.filter(p=>!activeIds.has(p.id)&&p.target>=data[0].time&&p.time<=data.at(-1).time&&Number.isFinite(p.entry));
   const lineValues=[...active.map(x=>x.price),...histories.map(x=>x.entry)];
   const l=8,r=w-77,top=12,b=h-24,hi=Math.max(...data.map(c=>c.high),price||0,...lineValues),lo=Math.min(...data.map(c=>c.low),price||Infinity,...lineValues),pad=Math.max((hi-lo)*.08,.01),min=lo-pad,max=hi+pad,y=p=>b-(p-min)/(max-min)*(b-top);
@@ -312,11 +347,11 @@ function draw(){
   ctx.fillStyle='#9caabd';ctx.fillText(fmt(start),l,h-5);ctx.textAlign='right';ctx.fillText(fmt(end),r,h-5);ctx.textAlign='left';
 }
 $('range').onchange=()=>{dirty=true;draw();};
-$('connect').onclick=connectBackend;$('refresh').onclick=()=>{connectBTC();refresh(true);};
-$('reset').onclick=()=>{if(confirm('Erase learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();marketTrackers={};marketAnnounced={};marketLastPoll=0;forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
+$('connect').onclick=connectBackend;$('refresh').onclick=()=>{connectBTC();refresh(true);refreshMarketTargets(true);};
+$('reset').onclick=()=>{if(confirm('Erase learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();marketTrackers={};marketAnnounced={};marketPolls.clear();chartCorrections={};saveCorrections();forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify({...state,officialMarkets:marketState},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='btc-learning.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 window.addEventListener('resize',()=>{dirty=true;draw();});if('ResizeObserver'in window)new ResizeObserver(()=>{dirty=true;draw();}).observe($('chart'));
-window.addEventListener('online',()=>{connectBTC();refresh(true);});document.addEventListener('visibilitychange',()=>{if(!document.hidden){connectBTC();refresh(true);render();dirty=true;draw();}});
+window.addEventListener('online',()=>{connectBTC();refresh(true);refreshMarketTargets(true);});document.addEventListener('visibilitychange',()=>{if(!document.hidden){connectBTC();refresh(true);refreshMarketTargets(true);render();dirty=true;draw();}});
 try{$('backendUrl').value=localStorage.getItem('btc_backend_url')||(!location.hostname.endsWith('github.io')&&location.protocol!=='file:'?location.origin:'');}catch{}
 if($('backendUrl').value)connectBackend();
 connectBTC();refresh(true);refreshMarketTargets();render();draw();
@@ -325,4 +360,4 @@ function scheduleBoundaryRefresh(){
   setTimeout(()=>{refresh(true);refreshMarketTargets(true);dirty=true;render();scheduleBoundaryRefresh();},Math.max(1,next-now+150));
 }
 scheduleBoundaryRefresh();
-setInterval(()=>{refresh();recoverOtherVenue();refreshMarketTargets();},5000);setInterval(render,500);setInterval(draw,50);
+setInterval(()=>{refresh();recoverOtherVenue();},5000);setInterval(()=>refreshMarketTargets(),1000);setInterval(render,500);setInterval(draw,50);

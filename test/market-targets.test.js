@@ -56,3 +56,24 @@ test('user-entered round target is clearly unverified, cannot override provider,
   T.ingest(state,T.parse(later,payload(later,92504),later.time+1000),later.time+1000);
   assert.equal(state.stats['Polymarket|5'].lock.invalidated,1);
 });
+test('page opening arrives independently from a delayed Gamma request',async()=>{
+  const s=poly(),now=base+1000;let release;const slow=new Promise(r=>release=r),seen=[];
+  const request=T.fetchTarget(s,u=>u.includes('gamma-api')?slow:Promise.resolve({openPrice:92503,timestamp:now,completed:false,incomplete:true}),now,r=>seen.push(r));
+  await new Promise(setImmediate);assert.equal(seen[0].entry,92503);assert.equal(seen[0].source,'Polymarket page');
+  release({slug:s.slug,eventMetadata:{}});const result=await request;assert.equal(result.entry,92503);
+});
+test('page endpoint requires the exact window, and close must be completed',()=>{
+  const s=poly(),raw={openPrice:92503,closePrice:92505,timestamp:base+1000,completed:false,incomplete:true};
+  assert.equal(T.parseWebPrice(s,raw,base+1000).entry,92503);
+  assert.equal(T.parseWebPrice(s,raw,s.target).actual,null);
+  assert.equal(T.parseWebPrice(s,{...raw,completed:true,incomplete:false},s.target).actual,1);
+  assert.equal(T.parseWebPrice(s,{...raw,timestamp:base-1000},base+1000),null);
+  assert.equal(T.parseWebPrice(s,{...raw,eventStartTime:new Date(base-M).toISOString()},base+1000),null);
+  assert.equal(new URL(T.webPriceUrl(poly(15))).searchParams.get('variant'),'fifteen');
+});
+test('canonical Gamma target wins even if page response arrives later',()=>{
+  const s=poly(),state=T.init(),now=base+1000;
+  T.ingest(state,T.parse(s,payload(s,92503),now),now);
+  T.ingest(state,T.parseWebPrice(s,{openPrice:92500,timestamp:now},now),now);
+  assert.equal(state.rounds[s.id].entry,92503);
+});
