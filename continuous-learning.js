@@ -5,7 +5,7 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
   const M=60000,BUCKETS=11,RECOVERY=4*60*M,MIN_LEFT=10000,MAX_PENDING=120,MAX_RECENT=120,MAX_DONE=500;
-  const SCOPES=['Spot|5','Spot|15','Polymarket|5','Polymarket|15','Kalshi|15'];
+  const SCOPES=['Spot|5','Spot|15','Polymarket|5','Polymarket|15'];
   const FEATURES=['bias','baseline','otherHorizon','emaGap','rsi','macd','return1','return3','return5','return15','return30','trendEfficiency','volatilityShift','rangePosition','body','wickBalance','breakout','volumeImpulse','volumePresent','targetGap','timeLeft','polyQuote','polySpread','polyPresent','kalshiQuote','kalshiSpread','kalshiPresent','sessionSin','sessionCos'];
   const clip=(x,a,b)=>Math.max(a,Math.min(b,x));
   const finite=x=>typeof x==='number'&&Number.isFinite(x);
@@ -73,7 +73,7 @@
     const phase=remaining===null?1:clip(remaining/span,0,1);
     const gap=positive(context.entry)?Math.tanh((price-context.entry)/(move*Math.sqrt(Math.max(1,(remaining??M)/M)))):0;
     const quote=q=>q?.kind==='book'&&finite(q.up)&&q.up>=0&&q.up<=1&&finite(q.upBid)&&finite(q.upAsk)&&q.upAsk>=q.upBid&&q.upAsk-q.upBid<=.25?[2*q.up-1,clip((q.upAsk-q.upBid)/.25,0,1),1]:[0,0,0];
-    const [pq,ps,pp]=quote(context.polymarket),[kq,ks,kp]=quote(context.kalshi);
+    const [pq,ps,pp]=quote(context.polymarket),[kq,ks,kp]=[0,0,0];
     const time=finite(context.now)?context.now:prepared.time;
     const angle=((time%(24*60*M))/(24*60*M))*Math.PI*2;
     const x=[1,base.score,finite(context.otherScore)?context.otherScore:0,Math.tanh(((f.e9??price)-(f.e21??price))/(move*4)),clip(((f.rsi??50)-50)/50,-1,1),Math.tanh((f.hist??0)/move),
