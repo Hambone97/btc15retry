@@ -151,6 +151,7 @@ function updateMarketPredictions(prepared,now,current,quotes){
       const evaluation=Learn.evaluatePrepared(learning,sample.scope,base,prepared,learningContext(r.h,r.entry,r.time,r.target,now,quotes));
       if(evaluation){f=evaluation.forecast;learned=Learn.capture(learning,sample,obs,evaluation)||learned;}
     }
+    if(window.BTCShadow)BTCShadow.capture(r,f,prepared,quotes[r.h]?.Polymarket,now);
     marketForecasts[r.id]=f;
     changed=Markets.updatePrediction(r,f,obs)||changed;
     if(!r.venue||!f)continue;
@@ -201,7 +202,7 @@ function boundaryExtras(start,h){
 function processRounds(now=Date.now()){
   lastRoundMaintenance=now;maintenanceBoundary=Model.roundStart(now,5);
   let learned=Learn.resolveSpot(learning,confirmed,venue,now);
-  if(now-lastLearningCheck>=2000){lastLearningCheck=now;learned=Learn.resolveMarkets(learning,marketState.history,now)||learned;}
+  if(now-lastLearningCheck>=2000){lastLearningCheck=now;if(window.BTCShadow){BTCShadow.resolve(marketState.history,now);BTCShadow.render();}learned=Learn.resolveMarkets(learning,marketState.history,now)||learned;}
   if(learned)saveLearning();
   let changed=Model.resolveRounds(state,confirmed,venue,now);
   changed=Model.resolveMonitors(state,confirmed,venue,now)||changed;
@@ -528,8 +529,8 @@ function draw(){
 }
 $('range').onchange=()=>{dirty=true;draw();};
 $('connect').onclick=connectBackend;$('refresh').onclick=()=>{connectBTC();refresh(true);refreshMarketTargets(true);};
-$('reset').onclick=()=>{if(confirm('Erase learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();learning=Learn.init();saveLearning();lastLearningRender=-Infinity;baseForecasts={};marketForecasts={};marketTrackers={};marketAnnounced={};marketPolls.clear();chartCorrections={};saveCorrections();forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
-$('export').onclick=()=>{const blob=new Blob([JSON.stringify({...state,officialMarkets:marketState,continuousLearning:learning},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='btc-learning.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$('reset').onclick=()=>{if(confirm('Erase learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();learning=Learn.init();window.BTCShadow?.reset();saveLearning();lastLearningRender=-Infinity;baseForecasts={};marketForecasts={};marketTrackers={};marketAnnounced={};marketPolls.clear();chartCorrections={};saveCorrections();forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
+$('export').onclick=()=>{const blob=new Blob([JSON.stringify({...state,officialMarkets:marketState,continuousLearning:learning,shadowResearch:window.BTCShadow?.export()},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='btc-learning.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 window.addEventListener('resize',()=>{dirty=true;draw();});if('ResizeObserver'in window)new ResizeObserver(()=>{dirty=true;draw();}).observe($('chart'));
 window.addEventListener('online',()=>{connectBTC();refresh(true);refreshMarketTargets(true);});document.addEventListener('visibilitychange',()=>{if(!document.hidden){connectBTC();refresh(true);refreshMarketTargets(true);render();dirty=true;draw();}});
 try{$('backendUrl').value=localStorage.getItem('btc_backend_url')||(!location.hostname.endsWith('github.io')&&location.protocol!=='file:'?location.origin:'');}catch{}
