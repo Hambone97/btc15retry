@@ -13,21 +13,25 @@ test('dashboard renders both target guides and independent rounds using mocked e
   const doc={getElementById:id=>ids.get(id),addEventListener(){}};
   class Clock extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
   const ws=class{constructor(){this.readyState=0;}close(){}};
-  let holdNewPoly=false,webFallback=false;
+  let holdNewPoly=false,webFallback=false,failHistory=false,quoteUp=.5;
   const fetch=async url=>{
     if(url.includes('gamma-api.polymarket.com')){
-      const slug=url.split('/').at(-1),parts=slug.match(/btc-updown-(5|15)m-(\d+)/),h=Number(parts[1]),start=Number(parts[2])*1000,end=start+h*minute;
+      const slug=new URL(url).searchParams.get('slug')||url.split('/').at(-1),parts=slug.match(/btc-updown-(5|15)m-(\d+)/),h=Number(parts[1]),start=Number(parts[2])*1000,end=start+h*minute;
       const entry=92503+(start-base)/minute*20+(h===15?2:0);
-      return {ok:true,json:async()=>({slug,endDate:new Date(end).toISOString(),eventMetadata:holdNewPoly&&start>base?{}:{priceToBeat:entry,...(now>=end?{finalPrice:92490}:{})}})};
+      return {ok:true,json:async()=>({slug,endDate:new Date(end).toISOString(),markets:[{slug,active:true,outcomes:'["Up","Down"]',outcomePrices:JSON.stringify([quoteUp,1-quoteUp]),clobTokenIds:JSON.stringify([String(start+h),String(start+h+100)])}],eventMetadata:holdNewPoly&&start>base?{}:{priceToBeat:entry,...(now>=end?{finalPrice:92490}:{})}})};
     }
     if(url.includes('polymarket.com/api/crypto/crypto-price')){
       const query=new URL(url).searchParams,start=Date.parse(query.get('eventStartTime')),h=query.get('variant')==='fiveminute'?5:15;
       return {ok:true,json:async()=>webFallback?{openPrice:92503+(start-base)/minute*20+(h===15?2:0),timestamp:now,completed:false,incomplete:true}:{}};
     }
+    if(url.includes('clob.polymarket.com/book')){
+      const asset=new URL(url).searchParams.get('token_id');return {ok:true,json:async()=>({asset_id:asset,timestamp:String(now),bids:[{price:'.49',size:'1'}],asks:[{price:'.51',size:'1'}]})};
+    }
     if(url.includes('external-api.kalshi.com')){
       const end=(Number(url.match(/min_close_ts=(\d+)/)[1])+1)*1000;
-      return {ok:true,json:async()=>({markets:[{ticker:'KXBTC15M-TEST-'+end,close_time:new Date(end).toISOString(),floor_strike:92508,status:'active'}]})};
+      return {ok:true,json:async()=>({markets:[{ticker:'KXBTC15M-TEST-'+end,close_time:new Date(end).toISOString(),floor_strike:92508,status:'active',yes_bid_dollars:'.49',yes_ask_dollars:'.51',no_bid_dollars:'.49',no_ask_dollars:'.51'}]})};
     }
+    if(failHistory&&url.includes('/candles'))throw Error('history offline');
     const rows=Array.from({length:100},(_,i)=>{
       const t=Math.floor(now/minute)*minute-(100-i)*minute,close=92500+(t-(base-minute))/minute*20;
       return [t/1000,close-15,close+10,close-12,close,1];
@@ -49,6 +53,13 @@ test('dashboard renders both target guides and independent rounds using mocked e
   assert.ok(strokes.includes('#f2a05b'));
   assert.ok(strokes.includes('#53c9ff'));assert.ok(strokes.includes('#c694ff'));
   assert.ok(ids.get('chartStatus').textContent.includes('candles'));
+  assert.ok(ids.get('marketForecast').innerHTML.includes('UP mid'));
+  assert.ok(ids.get('feeds').innerHTML.includes('Polymarket 5m contract odds'));
+  assert.equal((ids.get('marketForecast').innerHTML.match(/Live BTC spot/g)||[]).length,3);
+  // An independent ticker remains visible even if history retrieval fails.
+  failHistory=true;await run(s,'refresh(true)');failHistory=false;run(s,'render()');
+  assert.ok(ids.get('connection').textContent.includes('History refresh failed'));
+  assert.ok(ids.get('price').textContent.includes('$92,500'));
   ids.get('marketSelect').value='Polymarket|5';run(s,'syncManualTarget()');
   ids.get('manualPrice').value='92506';ids.get('manualApply').onclick();
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,506.00'));
@@ -69,6 +80,7 @@ test('dashboard renders both target guides and independent rounds using mocked e
   now=base+5*minute+1000;holdNewPoly=true;await run(s,'refresh(true)');await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
   assert.ok(!ids.get('targetLegend').innerHTML.includes('$92,503.00'),'old 5m target cannot leak into new window');
   assert.ok(ids.get('targetLegend').innerHTML.includes('Waiting for provider'));
+  assert.ok(run(s,'quoteFor(Markets.active(Date.now())[0])')?.up!==null);
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
   assert.ok(ids.get('marketStats').innerHTML.includes('1'),'official final outcome counted');
   webFallback=true;await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
@@ -78,4 +90,5 @@ test('dashboard renders both target guides and independent rounds using mocked e
   s=load();await new Promise(setImmediate);run(s,'render();draw()');
   assert.equal(run(s,'state.pending.length'),2);
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,603.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
+  now+=31000;run(s,'render();draw()');assert.ok(ids.get('marketForecast').innerHTML.includes('Contract quote unavailable — retrying'));assert.ok(ids.get('chartStatus').textContent.includes('stale'));
 });

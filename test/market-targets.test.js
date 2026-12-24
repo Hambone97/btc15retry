@@ -77,3 +77,33 @@ test('canonical Gamma target wins even if page response arrives later',()=>{
   T.ingest(state,T.parseWebPrice(s,{openPrice:92500,timestamp:now},now),now);
   assert.equal(state.rounds[s.id].entry,92503);
 });
+test('Polymarket quotes and token IDs are independent of a missing target and match labels',()=>{
+  const s=poly(),event={slug:s.slug,endDate:new Date(s.target).toISOString(),markets:[{slug:s.slug,active:true,outcomes:'["Down","Up"]',outcomePrices:'["0.68","0.32"]',clobTokenIds:'["222","111"]'}]};
+  const r=T.parse(s,event,base+1000);assert.equal(r.entry,null);assert.equal(r.quote.up,.32);assert.equal(r.quote.down,.68);assert.equal(r.quote.tokens.up,'111');
+  assert.equal(T.parse(s,event,s.target).quote,null);
+  const st=T.init();assert.equal(T.ingest(st,r,base+1000),false);
+});
+test('Kalshi exact close-time ticker is Eastern including midnight, and quote need not wait for strike',()=>{
+  const s=T.spec('Kalshi',15,Date.UTC(2026,11,25,4,45));assert.equal(T.kalshiTicker(s),'KXBTC15M-26DEC250000-00');
+  const m={ticker:T.kalshiTicker(s),close_time:new Date(s.target).toISOString(),status:'active',floor_strike:null,yes_bid_dollars:'.4',yes_ask_dollars:'.42',no_bid_dollars:'.58',no_ask_dollars:'.6'};
+  const r=T.parse(s,{market:m},s.time+1000);assert.equal(r.entry,null);assert.ok(Math.abs(r.quote.up-.41)<1e-8);assert.equal(r.quote.downAsk,.6);
+});
+test('CLOB snapshots validate exact outcome asset and freshness, socket changes keep timestamp',()=>{
+  const now=base+1000,raw={asset_id:'111',timestamp:String(now),bids:[{price:'.35',size:'2'},{price:'.4',size:'3'}],asks:[{price:'.5',size:'1'},{price:'.42',size:'3'}]};
+  const q=T.parseBook(raw,'111',now);assert.equal(q.bid,.4);assert.equal(q.ask,.42);
+  assert.equal(T.parseBook(raw,'222',now),null);assert.equal(T.parseBook(raw,'111',now+31000),null);
+  const stream=T.parseSocketQuotes({event_type:'price_change',timestamp:String(now),price_changes:[{asset_id:'111',best_bid:'.51',best_ask:'.53'},{asset_id:'222',best_bid:'.49',best_ask:'.48'}]},now);
+  assert.equal(stream.length,1);assert.equal(stream[0].mid,.52);
+});
+test('public page and Gamma list fallback independently recover exact target',async()=>{
+  const s=poly(),now=base+1000,got=[];
+  const result=await T.fetchTarget(s,async u=>{got.push(u);if(u===T.url(s))throw Error('endpoint down');if(u===T.gammaQuery(s))return [payload(s)];return {};},now);
+  assert.equal(result.entry,92503);assert.ok(got.includes(T.gammaQuery(s)));
+});
+test('provisional same-boundary provider close is never an official record or scored',()=>{
+  const s=poly(),old=poly(5,base-5*M),source='https://data.chain.link/streams/btc-usd-twap-60s-streams';
+  const current={...payload(s,null),resolutionSource:source},previous={...payload(old,92510,92503),resolutionSource:source};
+  const p=T.boundaryFallback(s,current,previous,base+1000);assert.equal(p.provisionalEntry,92503);assert.equal(p.entry,null);assert.equal(T.ingest(T.init(),p,base+1000),false);
+  assert.equal(T.boundaryFallback(s,current,{...previous,resolutionSource:'https://data.chain.link/streams/btc-usd'},base+1000),null);
+  assert.equal(T.boundaryFallback(s,current,{...previous,endDate:new Date(base-M).toISOString()},base+1000),null);
+});
