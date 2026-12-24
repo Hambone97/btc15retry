@@ -1,0 +1,1 @@
+window.BTCMistakes={report(rows,h){const out={};for(const x of rows.filter(x=>x.h===h)){const k=x.regime||'unknown',r=out[k]||(out[k]={n:0,errors:0});r.n++;if((x.p.baseline>=.5?1:0)!==x.y)r.errors++;}return out;}};
