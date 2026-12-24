@@ -1,0 +1,1 @@
+window.BTCFlow={read(q){if(q?.kind!=='book'||!Number.isFinite(q.upBid)||!Number.isFinite(q.upAsk)||!Number.isFinite(q.downBid)||!Number.isFinite(q.downAsk))return null;const spread=Math.max(q.upAsk-q.upBid,q.downAsk-q.downBid);if(spread<0||spread>.15||Date.now()-q.at>15000)return null;return {spread,pressure:(q.upBid+q.upAsk-q.downBid-q.downAsk)/2};}};
