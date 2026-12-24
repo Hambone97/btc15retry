@@ -1,0 +1,40 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+const minute=60000,base=Date.UTC(2026,11,24,20,30);
+test('dashboard renders both target guides and independent rounds using mocked exchange data',async()=>{
+  let now=base+1000;const store=new Map(),ids=new Map(),strokes=[];
+  const ctx=new Proxy({stroke(){strokes.push(this.strokeStyle);}},{
+    get:(o,k)=>k in o?o[k]:()=>{}
+  });
+  for(const m of read('index.html').matchAll(/id="([^"]+)"/g))ids.set(m[1],{value:'',innerHTML:'',textContent:'',getBoundingClientRect:()=>({width:365,height:280}),getContext:()=>ctx});
+  ids.get('range').value='60';
+  const doc={getElementById:id=>ids.get(id),addEventListener(){}};
+  class Clock extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
+  const ws=class{constructor(){this.readyState=0;}close(){}};
+  const fetch=async url=>{
+    const rows=Array.from({length:100},(_,i)=>{
+      const t=Math.floor(now/minute)*minute-(100-i)*minute,close=92500+(t-(base-minute))/minute*20;
+      return [t/1000,close-15,close+10,close-12,close,1];
+    });
+    return {ok:true,json:async()=>url.includes('/candles')?rows:{price:String(92500+(now-base)/minute*20),time:new Date(now).toISOString(),trade_id:Math.floor(now/1000)}};
+  };
+  function load(){
+    const sandbox=vm.createContext({Date:Clock,document:doc,window:{addEventListener(){}},location:{hostname:'test.github.io',protocol:'https:'},devicePixelRatio:1,WebSocket:ws,fetch,AbortController,performance,console,setInterval(){},setTimeout(){},clearTimeout(){},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
+    vm.runInContext(read('model.js'),sandbox);vm.runInContext(read('app.js'),sandbox);
+    return sandbox;
+  }
+  const run=(s,code)=>vm.runInContext(code,s);
+  let s=load();await new Promise(setImmediate);run(s,'render();draw()');
+  assert.equal(run(s,'state.pending.length'),2);
+  assert.equal((ids.get('targetLegend').innerHTML.match(/\$92,500\.00/g)||[]).length,2);
+  assert.ok(strokes.includes('#53c9ff'));assert.ok(strokes.includes('#c694ff'));
+  assert.ok(ids.get('chartStatus').textContent.includes('candles'));
+  now=base+5*minute+1000;await run(s,'refresh(true)');run(s,'render();draw()');
+  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,600.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,500.00'));
+  assert.ok(ids.get('stats').innerHTML.includes('1 CORRECT'));
+  s=load();await new Promise(setImmediate);run(s,'render();draw()');
+  assert.equal(run(s,'state.pending.length'),2);
+  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,600.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,500.00'));
+});
