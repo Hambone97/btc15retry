@@ -1,0 +1,1 @@
+window.BTCPromotion={candidate(rows,h){const names=['momentum','reversal','target','market','ensemble'];return names.map(name=>({name,...BTCReplay.evaluate(rows,h,name)})).filter(x=>x.n>=60&&x.loss<x.baseline-.01).sort((a,b)=>a.loss-b.loss)[0]||null;}};
