@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>BTC 15 Minute Predictor</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{margin:0;background:#0b1020;color:#fff;font-family:Arial,sans-serif;padding:18px}
+
+.container{max-width:600px;margin:auto}
+
+h1{text-align:center;font-size:25px}
+
+.sub{text-align:center;color:#8995ad;font-size:13px}
+
+.card{background:#151e32;border:1px solid #293650;border-radius:14px;padding:18px;margin:14px 0}
+
+.label{color:#94a3b8;font-size:13px}
+
+.price{font-size:34px;font-weight:bold;margin-top:8px}
+
+.signal{text-align:center;padding:24px}
+
+.signal strong{font-size:38px;display:block;margin:12px}
+
+.up{color:#20d99a}.down{color:#ff6577}.hold{color:#f5c451}
+
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+
+.metric{background:#202b42;padding:14px;border-radius:10px}
+
+.metric b{display:block;font-size:20px;margin-top:8px}
+
+button{width:100%;padding:15px;background:#377dff;color:white;border:0;border-radius:10px;font-size:16px}
+
+.small{font-size:12px;color:#8794aa;line-height:1.5}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>₿ BTC 15 MIN PREDICTOR</h1>
+
+<p class="sub">Live Bitcoin technical analysis dashboard</p>
+
+<div class="card">
+
+<div class="label">BITCOIN LIVE PRICE</div>
+
+<div class="price" id="price">Loading...</div>
+
+<div class="label" id="updated">Connecting to market...</div>
+
+</div>
+
+<div class="card signal">
+
+<div class="label">15-MINUTE DIRECTION</div>
+
+<strong id="signal">ANALYZING</strong>
+
+<div id="strength">Waiting for data</div>
+
+<p class="small" id="reason">Calculating market conditions...</p>
+
+</div>
+
+<div class="grid">
+
+<div class="metric">
+
+<div class="label">RSI (14)</div>
+
+<b id="rsi">--</b>
+
+</div>
+
+<div class="metric">
+
+<div class="label">EMA 9</div>
+
+<b id="ema9">--</b>
+
+</div>
+
+<div class="metric">
+
+<div class="label">EMA 21</div>
+
+<b id="ema21">--</b>
+
+</div>
+
+<div class="metric">
+
+<div class="label">MACD</div>
+
+<b id="macd">--</b>
+
+</div>
+
+<div class="metric">
+
+<div class="label">BUY PRESSURE</div>
+
+<b id="buy">--</b>
+
+</div>
+
+<div class="metric">
+
+<div class="label">SELL PRESSURE</div>
+
+<b id="sell">--</b>
+
+</div>
+
+</div>
+
+<div class="card">
+
+<div class="label">MARKET ANALYSIS</div>
+
+<p id="analysis">Waiting for market data.</p>
+
+<p class="small">Signals are based on EMA, RSI, MACD and recent candle momentum.</p>
+
+</div>
+
+<button onclick="updateData()">REFRESH ANALYSIS</button>
+
+<p class="small">
+
+Data source: Binance public market API.<br>
+
+Updates automatically every 30 seconds.<br>
+
+Experimental signals only. Not financial advice.
+
+</p>
+
+</div>
+
+<script>
+
+const API="https://api.binance.com/api/v3";
+
+function ema(values,period){
+
+ let k=2/(period+1);
+
+ let result=values[0];
+
+ for(let i=1;i<values.length;i++){
+
+  result=values[i]*k+result*(1-k);
+
+ }
+
+ return result;
+
+}
+
+function rsi(values,period=14){
+
+ let gains=0,losses=0;
+
+ for(let i=values.length-period;i<values.length;i++){
+
+  let change=values[i]-values[i-1];
+
+  if(change>0)gains+=change;
+
+  else losses-=change;
+
+ }
+
+ let avgGain=gains/period;
+
+ let avgLoss=losses/period;
+
+ if(avgLoss===0)return 100;
+
+ return 100-(100/(1+avgGain/avgLoss));
+
+}
+
+async function updateData(){
+
+ const signalEl=document.getElementById("signal");
+
+ signalEl.textContent="ANALYZING";
+
+ try{
+
+  const [tickerResponse,candleResponse]=await Promise.all([
+
+   fetch(API+"/ticker/price?symbol=BTCUSDT"),
+
+   fetch(API+"/klines?symbol=BTCUSDT&interval=1m&limit=100")
+
+  ]);
+
+  if(!tickerResponse.ok||!candleResponse.ok)
+
+   throw new Error("Market data unavailable");
+
+  const ticker=await tickerResponse.json();
+
+  const candles=await candleResponse.json();
+
+  const price=Number(ticker.price);
+
+  const closes=candles.map(c=>Number(c[4]));
+
+  const ema9=ema(closes.slice(-40),9);
+
+  const ema21=ema(closes.slice(-70),21);
+
+  const currentRSI=rsi(closes);
+
+  
+
+  const fast=ema(closes.slice(-40),12);
+
+  const slow=ema(closes.slice(-40),26);
+
+  const previousFast=ema(closes.slice(-41,-1),12);
+
+  const previousSlow=ema(closes.slice(-41,-1),26);
+
+  const macd=(fast-slow);
+
+  const previousMacd=(previousFast-previousSlow);
+
+  
+
+  const momentum=closes[closes.length-1]-closes[closes.length-6];
+
+  
+
+  let score=0;
+
+  let reasons=[];
+
+  if(ema9>ema21){score++;reasons.push("EMA bullish");}
+
+  else{score--;reasons.push("EMA bearish");}
+
+  if(currentRSI>55){score++;reasons.push("RSI bullish");}
+
+  else if(currentRSI<45){score--;reasons.push("RSI bearish");}
+
+  if(macd>previousMacd){score++;reasons.push("MACD rising");}
+
+  else{score--;reasons.push("MACD falling");}
+
+  if(momentum>0)score++;
+
+  else if(momentum<0)score--;
+
+  let direction="HOLD";
+
+  let className="hold";
+
+  if(score>=2){
+
+   direction="BUY / UP";
+
+   className="up";
+
+  }else if(score<=-2){
+
+   direction="SELL / DOWN";
+
+   className="down";
+
+  }
+
+  const strength=Math.min(75,50+Math.abs(score)*6);
+
+  document.getElementById("price").textContent=
+
+   "$"+price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+
+  document.getElementById("updated").textContent=
+
+   "Last updated: "+new Date().toLocaleTimeString();
+
+  signalEl.textContent=direction;
+
+  signalEl.className=className;
+
+  document.getElementById("strength").textContent=
+
+   "Signal strength: "+strength+"% (heuristic, not win probability)";
+
+  document.getElementById("reason").textContent=reasons.join(" • ");
+
+  document.getElementById("rsi").textContent=currentRSI.toFixed(2);
+
+  document.getElementById("ema9").textContent=ema9.toFixed(2);
+
+  document.getElementById("ema21").textContent=ema21.toFixed(2);
+
+  document.getElementById("macd").textContent=macd.toFixed(2);
+
+  document.getElementById("buy").textContent=
+
+   Math.round(((score+4)/8)*100)+"%";
+
+  document.getElementById("sell").textContent=
+
+   Math.round(((4-score)/8)*100)+"%";
+
+  document.getElementById("analysis").textContent=
+
+   "BTC is currently showing "+direction+
+
+   " conditions. The technical score is "+score+
+
+   " out of 4. RSI is "+currentRSI.toFixed(1)+
+
+   ". This is a rules-based estimate, not a validated forecast.";
+
+ }catch(error){
+
+  signalEl.textContent="DATA ERROR";
+
+  signalEl.className="hold";
+
+  document.getElementById("reason").textContent=
+
+   error.message+". Try refreshing.";
+
+ }
+
+}
+
+updateData();
+
+setInterval(updateData,30000);
+
+</script>
+
+</body>
+
+</html>
