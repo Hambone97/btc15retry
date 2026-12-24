@@ -4,7 +4,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
 const {WebSocketServer}=WebSocket,MarketTargets=require('./market-targets');
 const env=process.env,token=env.DASHBOARD_TOKEN||'',origin=env.ALLOWED_ORIGIN||'';
 if((env.KALSHI_API_KEY_ID||env.POLYMARKET_UP_ASSET_ID||env.ALPACA_API_KEY)&&!token)throw Error('Set a private DASHBOARD_TOKEN before enabling optional feeds.');
-const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/model.js':'model.js','/market-targets.js':'market-targets.js','/music.js':'music.js','/assets/classical-focus.mp3':'assets/classical-focus.mp3','/style.css':'style.css','/legacy-index.html':'legacy-index.html'};
+const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/model.js':'model.js','/market-targets.js':'market-targets.js','/music.js':'music.js','/assets/classical-focus.mp3':'assets/classical-focus.mp3','/assets/moonlit-piano.mp3':'assets/moonlit-piano.mp3','/assets/cello-garden.mp3':'assets/cello-garden.mp3','/assets/quiet-strings.mp3':'assets/quiet-strings.mp3','/assets/morning-harp.mp3':'assets/morning-harp.mp3','/style.css':'style.css','/legacy-index.html':'legacy-index.html'};
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/health'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true}));return;}

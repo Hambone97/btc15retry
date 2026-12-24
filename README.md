@@ -32,7 +32,7 @@ Sources: [Polymarket events API](https://docs.polymarket.com/api-reference/event
 
 ## Background music
 
-Tap **Play music** to start the original classical-style piano and string instrumental (30-second MP3 loop). Pause or adjust volume independently of market data. Volume is remembered on this device. Playback starts only after a user gesture because browsers including Safari restrict autoplay. Music is served from the site, not a third-party streaming service.
+Tap **Play music** to start the five-hour rotating playlist: five original classical-style instrumental pieces (piano, cello, strings and harp), repeated in a varied fixed sequence totaling five hours of scheduled playback. The cycle repeats automatically. Individual pieces recur; this is not five hours of unique music. Pause or adjust volume independently of market data. Volume and playlist position are remembered on this device; playback resumes on the next tap. Music is served from the site, not a third-party streaming service. Browser restrictions or background suspension can interrupt media playback.
 
 ## Learning and timing
 
