@@ -1,361 +1,484 @@
 <!DOCTYPE html>
-
 <html lang="en">
-
 <head>
-
 <meta charset="UTF-8">
-
 <meta name="viewport" content="width=device-width, initial-scale=1">
-
 <title>BTC 15 Minute Predictor</title>
 
 <style>
-
 *{box-sizing:border-box}
-
-body{margin:0;background:#0b1020;color:#fff;font-family:Arial,sans-serif;padding:18px}
-
+body{
+  margin:0;
+  padding:16px;
+  background:#080e1c;
+  color:#f1f5f9;
+  font-family:Arial,sans-serif;
+}
 .container{max-width:600px;margin:auto}
-
-h1{text-align:center;font-size:25px}
-
-.sub{text-align:center;color:#8995ad;font-size:13px}
-
-.card{background:#151e32;border:1px solid #293650;border-radius:14px;padding:18px;margin:14px 0}
-
-.label{color:#94a3b8;font-size:13px}
-
-.price{font-size:34px;font-weight:bold;margin-top:8px}
-
-.signal{text-align:center;padding:24px}
-
-.signal strong{font-size:38px;display:block;margin:12px}
-
-.up{color:#20d99a}.down{color:#ff6577}.hold{color:#f5c451}
-
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-
-.metric{background:#202b42;padding:14px;border-radius:10px}
-
-.metric b{display:block;font-size:20px;margin-top:8px}
-
-button{width:100%;padding:15px;background:#377dff;color:white;border:0;border-radius:10px;font-size:16px}
-
-.small{font-size:12px;color:#8794aa;line-height:1.5}
-
+h1{text-align:center;font-size:25px;margin-bottom:6px}
+.sub{text-align:center;color:#94a3b8;font-size:13px}
+.card{
+  background:#141e32;
+  border:1px solid #293650;
+  border-radius:16px;
+  padding:18px;
+  margin:14px 0;
+}
+.label{font-size:12px;color:#a0aec4;letter-spacing:1px}
+.price{font-size:34px;font-weight:bold;margin:10px 0}
+.signal{text-align:center;padding:24px 12px}
+.signal strong{display:block;font-size:36px;margin:14px 0}
+.up{color:#24e3a0}
+.down{color:#ff647c}
+.hold{color:#facc15}
+.grid{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:10px;
+}
+.metric{
+  background:#1c2940;
+  border-radius:12px;
+  padding:14px;
+}
+.metric b{display:block;font-size:21px;margin-top:8px}
+button{
+  width:100%;
+  border:0;
+  border-radius:12px;
+  background:#3478f6;
+  color:white;
+  padding:16px;
+  font-size:16px;
+  font-weight:bold;
+}
+button:disabled{opacity:.6}
+.small{font-size:12px;color:#a0aec4;line-height:1.6}
+.status{font-size:13px;text-align:center;margin:12px 0}
+.bar{
+  height:10px;
+  background:#293650;
+  border-radius:10px;
+  overflow:hidden;
+  margin:12px 0;
+}
+#barFill{height:100%;width:0;background:#3478f6}
 </style>
-
 </head>
 
 <body>
-
 <div class="container">
 
 <h1>₿ BTC 15 MIN PREDICTOR</h1>
+<p class="sub">Live market analysis dashboard</p>
 
-<p class="sub">Live Bitcoin technical analysis dashboard</p>
+<div id="connection" class="status hold">
+Connecting to market data...
+</div>
 
 <div class="card">
-
-<div class="label">BITCOIN LIVE PRICE</div>
-
-<div class="price" id="price">Loading...</div>
-
-<div class="label" id="updated">Connecting to market...</div>
-
+  <div class="label">LIVE BTC PRICE</div>
+  <div id="price" class="price">Loading...</div>
+  <div id="source" class="small">Waiting for data</div>
+  <div id="updated" class="small"></div>
 </div>
 
 <div class="card signal">
-
-<div class="label">15-MINUTE DIRECTION</div>
-
-<strong id="signal">ANALYZING</strong>
-
-<div id="strength">Waiting for data</div>
-
-<p class="small" id="reason">Calculating market conditions...</p>
-
+  <div class="label">NEXT 15 MINUTES — SIGNAL</div>
+  <strong id="direction" class="hold">WAIT</strong>
+  <div id="strength">Analyzing market</div>
+  <div class="bar"><div id="barFill"></div></div>
+  <p id="trade" class="hold">HOLD / NO SIGNAL</p>
+  <p id="reason" class="small"></p>
 </div>
 
 <div class="grid">
-
-<div class="metric">
-
-<div class="label">RSI (14)</div>
-
-<b id="rsi">--</b>
-
-</div>
-
-<div class="metric">
-
-<div class="label">EMA 9</div>
-
-<b id="ema9">--</b>
-
-</div>
-
-<div class="metric">
-
-<div class="label">EMA 21</div>
-
-<b id="ema21">--</b>
-
-</div>
-
-<div class="metric">
-
-<div class="label">MACD</div>
-
-<b id="macd">--</b>
-
-</div>
-
-<div class="metric">
-
-<div class="label">BUY PRESSURE</div>
-
-<b id="buy">--</b>
-
-</div>
-
-<div class="metric">
-
-<div class="label">SELL PRESSURE</div>
-
-<b id="sell">--</b>
-
-</div>
-
+  <div class="metric">
+    <div class="label">RSI 14</div>
+    <b id="rsi">--</b>
+  </div>
+  <div class="metric">
+    <div class="label">MACD</div>
+    <b id="macd">--</b>
+  </div>
+  <div class="metric">
+    <div class="label">EMA 9</div>
+    <b id="ema9">--</b>
+  </div>
+  <div class="metric">
+    <div class="label">EMA 21</div>
+    <b id="ema21">--</b>
+  </div>
+  <div class="metric">
+    <div class="label">BULLISH SCORE</div>
+    <b id="bull" class="up">--</b>
+  </div>
+  <div class="metric">
+    <div class="label">BEARISH SCORE</div>
+    <b id="bear" class="down">--</b>
+  </div>
 </div>
 
 <div class="card">
-
-<div class="label">MARKET ANALYSIS</div>
-
-<p id="analysis">Waiting for market data.</p>
-
-<p class="small">Signals are based on EMA, RSI, MACD and recent candle momentum.</p>
-
+  <div class="label">MARKET ANALYSIS</div>
+  <p id="analysis">Waiting for market data.</p>
+  <p class="small" id="errors"></p>
 </div>
 
-<button onclick="updateData()">REFRESH ANALYSIS</button>
+<button id="refresh">REFRESH ANALYSIS</button>
 
 <p class="small">
-
-Data source: Binance public market API.<br>
-
-Updates automatically every 30 seconds.<br>
-
-Experimental signals only. Not financial advice.
-
+Automatic refresh: every 60 seconds.<br>
+Data sources: Coinbase and Kraken.<br>
+Experimental technical signals, not guaranteed predictions.
 </p>
 
 </div>
 
 <script>
+const $ = id => document.getElementById(id);
+let busy = false;
 
-const API="https://api.binance.com/api/v3";
+async function getJSON(url){
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(), 12000
+  );
+
+  try{
+    const response = await fetch(url,{
+      signal:controller.signal,
+      cache:"no-store"
+    });
+
+    if(!response.ok){
+      throw new Error("HTTP " + response.status);
+    }
+
+    return await response.json();
+  }finally{
+    clearTimeout(timeout);
+  }
+}
+
+async function coinbase(){
+  const base =
+    "https://api.exchange.coinbase.com/products/BTC-USD";
+
+  const [ticker,raw] = await Promise.all([
+    getJSON(base+"/ticker"),
+    getJSON(base+"/candles?granularity=60")
+  ]);
+
+  if(!Array.isArray(raw)){
+    throw new Error("Invalid Coinbase candles");
+  }
+
+  return {
+    name:"Coinbase",
+    price:Number(ticker.price),
+    candles:raw.map(c=>({
+      time:Number(c[0]),
+      close:Number(c[4])
+    }))
+  };
+}
+
+async function kraken(){
+  const data = await getJSON(
+    "https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1"
+  );
+
+  if(data.error && data.error.length){
+    throw new Error(data.error.join(", "));
+  }
+
+  const key = Object.keys(data.result)
+    .find(k=>k!=="last");
+
+  const raw = data.result[key];
+
+  if(!Array.isArray(raw)){
+    throw new Error("Invalid Kraken candles");
+  }
+
+  const ticker = await getJSON(
+    "https://api.kraken.com/0/public/Ticker?pair=XBTUSD"
+  );
+
+  if(ticker.error && ticker.error.length){
+    throw new Error(ticker.error.join(", "));
+  }
+
+  const pair = Object.keys(ticker.result)[0];
+
+  return {
+    name:"Kraken",
+    price:Number(ticker.result[pair].c[0]),
+    candles:raw.map(c=>({
+      time:Number(c[0]),
+      close:Number(c[4])
+    }))
+  };
+}
 
 function ema(values,period){
+  const k = 2/(period+1);
+  let result = values[0];
 
- let k=2/(period+1);
+  for(let i=1;i<values.length;i++){
+    result = values[i]*k + result*(1-k);
+  }
 
- let result=values[0];
-
- for(let i=1;i<values.length;i++){
-
-  result=values[i]*k+result*(1-k);
-
- }
-
- return result;
-
+  return result;
 }
 
 function rsi(values,period=14){
+  let gain=0;
+  let loss=0;
 
- let gains=0,losses=0;
+  for(let i=values.length-period;i<values.length;i++){
+    const change=values[i]-values[i-1];
 
- for(let i=values.length-period;i<values.length;i++){
+    if(change>0) gain+=change;
+    else loss-=change;
+  }
 
-  let change=values[i]-values[i-1];
+  if(gain===0 && loss===0) return 50;
+  if(loss===0) return 100;
 
-  if(change>0)gains+=change;
+  return 100-100/(1+gain/loss);
+}
 
-  else losses-=change;
+function money(value){
+  return value.toLocaleString("en-US",{
+    style:"currency",
+    currency:"USD"
+  });
+}
 
- }
+function analyze(data){
+  if(!Number.isFinite(data.price) || data.price<=0){
+    throw new Error("Invalid BTC price");
+  }
 
- let avgGain=gains/period;
+  const now = Math.floor(Date.now()/1000);
 
- let avgLoss=losses/period;
+  const candles = data.candles
+    .filter(c=>
+      Number.isFinite(c.time) &&
+      Number.isFinite(c.close) &&
+      c.close>0 &&
+      c.time+60<=now
+    )
+    .sort((a,b)=>a.time-b.time);
 
- if(avgLoss===0)return 100;
+  if(candles.length<50){
+    throw new Error("Not enough completed candles");
+  }
 
- return 100-(100/(1+avgGain/avgLoss));
+  const recent = candles.slice(-60);
 
+  if(now-recent[recent.length-1].time>180){
+    throw new Error("Market data is stale");
+  }
+
+  for(let i=1;i<recent.length;i++){
+    if(recent[i].time-recent[i-1].time!==60){
+      throw new Error("Missing minute candles");
+    }
+  }
+
+  const closes = recent.map(c=>c.close);
+
+  const fast = ema(closes,9);
+  const slow = ema(closes,21);
+  const currentRSI = rsi(closes);
+
+  const macd =
+    ema(closes,12)-ema(closes,26);
+
+  const previous = closes.slice(0,-1);
+
+  const previousMACD =
+    ema(previous,12)-ema(previous,26);
+
+  const momentum =
+    closes[closes.length-1]-closes[closes.length-6];
+
+  let score=0;
+  const reasons=[];
+
+  if(fast>slow){
+    score++;
+    reasons.push("EMA trend bullish");
+  }else if(fast<slow){
+    score--;
+    reasons.push("EMA trend bearish");
+  }
+
+  if(currentRSI>55){
+    score++;
+    reasons.push("RSI bullish");
+  }else if(currentRSI<45){
+    score--;
+    reasons.push("RSI bearish");
+  }
+
+  if(macd>previousMACD){
+    score++;
+    reasons.push("MACD rising");
+  }else if(macd<previousMACD){
+    score--;
+    reasons.push("MACD falling");
+  }
+
+  if(momentum>0){
+    score++;
+    reasons.push("Positive 5-minute momentum");
+  }else if(momentum<0){
+    score--;
+    reasons.push("Negative 5-minute momentum");
+  }
+
+  let direction="HOLD";
+  let trade="HOLD / NO SIGNAL";
+  let style="hold";
+
+  if(score>=2){
+    direction="UP";
+    trade="BUY SIGNAL";
+    style="up";
+  }else if(score<=-2){
+    direction="DOWN";
+    trade="SELL SIGNAL";
+    style="down";
+  }
+
+  const strength=Math.abs(score)*25;
+
+  $("price").textContent=money(data.price);
+  $("source").textContent="Source: "+data.name+" BTC/USD";
+  $("updated").textContent=
+    "Updated: "+new Date().toLocaleTimeString();
+
+  $("direction").textContent=direction;
+  $("direction").className=style;
+
+  $("trade").textContent=trade;
+  $("trade").className=style;
+
+  $("strength").textContent=
+    "Signal strength: "+strength+"%";
+
+  $("barFill").style.width=strength+"%";
+  $("barFill").style.background=
+    style==="up"?"#24e3a0":
+    style==="down"?"#ff647c":"#facc15";
+
+  $("reason").textContent=reasons.join(" • ");
+
+  $("rsi").textContent=currentRSI.toFixed(2);
+  $("ema9").textContent=fast.toFixed(2);
+  $("ema21").textContent=slow.toFixed(2);
+  $("macd").textContent=macd.toFixed(2);
+
+  $("bull").textContent=
+    Math.max(0,score)+" / 4 net";
+  $("bear").textContent=
+    Math.max(0,-score)+" / 4 net";
+
+  $("analysis").textContent=
+    "Current directional signal: "+direction+
+    ". Technical score: "+score+" out of 4. "+
+    "The score uses trend, RSI, MACD and momentum.";
+
+  $("connection").textContent="● Market data connected";
+  $("connection").className="status up";
+}
+
+function clearSignal(message){
+  $("direction").textContent="NO DATA";
+  $("direction").className="hold";
+  $("trade").textContent="HOLD / NO SIGNAL";
+  $("trade").className="hold";
+  $("strength").textContent="Signal unavailable";
+  $("barFill").style.width="0%";
+  $("reason").textContent=message;
+
+  ["price","rsi","ema9","ema21","macd","bull","bear"]
+    .forEach(id=>$(id).textContent="--");
+
+  $("source").textContent="No current market data";
+  $("updated").textContent="";
+  $("analysis").textContent="Waiting for connection.";
 }
 
 async function updateData(){
+  if(busy) return;
 
- const signalEl=document.getElementById("signal");
+  busy=true;
+  $("refresh").disabled=true;
+  $("refresh").textContent="CONNECTING...";
+  $("errors").textContent="";
 
- signalEl.textContent="ANALYZING";
+  try{
+    if(!navigator.onLine){
+      throw new Error("No internet connection");
+    }
 
- try{
+    $("connection").textContent="Connecting to Coinbase...";
+    $("connection").className="status hold";
 
-  const [tickerResponse,candleResponse]=await Promise.all([
+    let success=false;
+    const errors=[];
 
-   fetch(API+"/ticker/price?symbol=BTCUSDT"),
+    for(const [name,provider] of [
+      ["Coinbase",coinbase],
+      ["Kraken",kraken]
+    ]){
+      try{
+        $("connection").textContent="Connecting to "+name+"...";
+        const data=await provider();
+        analyze(data);
+        success=true;
+        break;
+      }catch(error){
+        errors.push(name+": "+error.message);
+      }
+    }
 
-   fetch(API+"/klines?symbol=BTCUSDT&interval=1m&limit=100")
+    if(!success){
+      $("errors").textContent=errors.join(" | ");
+      throw new Error("Both market data sources failed");
+    }
 
-  ]);
-
-  if(!tickerResponse.ok||!candleResponse.ok)
-
-   throw new Error("Market data unavailable");
-
-  const ticker=await tickerResponse.json();
-
-  const candles=await candleResponse.json();
-
-  const price=Number(ticker.price);
-
-  const closes=candles.map(c=>Number(c[4]));
-
-  const ema9=ema(closes.slice(-40),9);
-
-  const ema21=ema(closes.slice(-70),21);
-
-  const currentRSI=rsi(closes);
-
-  
-
-  const fast=ema(closes.slice(-40),12);
-
-  const slow=ema(closes.slice(-40),26);
-
-  const previousFast=ema(closes.slice(-41,-1),12);
-
-  const previousSlow=ema(closes.slice(-41,-1),26);
-
-  const macd=(fast-slow);
-
-  const previousMacd=(previousFast-previousSlow);
-
-  
-
-  const momentum=closes[closes.length-1]-closes[closes.length-6];
-
-  
-
-  let score=0;
-
-  let reasons=[];
-
-  if(ema9>ema21){score++;reasons.push("EMA bullish");}
-
-  else{score--;reasons.push("EMA bearish");}
-
-  if(currentRSI>55){score++;reasons.push("RSI bullish");}
-
-  else if(currentRSI<45){score--;reasons.push("RSI bearish");}
-
-  if(macd>previousMacd){score++;reasons.push("MACD rising");}
-
-  else{score--;reasons.push("MACD falling");}
-
-  if(momentum>0)score++;
-
-  else if(momentum<0)score--;
-
-  let direction="HOLD";
-
-  let className="hold";
-
-  if(score>=2){
-
-   direction="BUY / UP";
-
-   className="up";
-
-  }else if(score<=-2){
-
-   direction="SELL / DOWN";
-
-   className="down";
-
+  }catch(error){
+    clearSignal(error.message);
+    $("connection").textContent="● Connection error";
+    $("connection").className="status down";
+    $("analysis").textContent=
+      "Check your internet connection and tap Refresh Analysis.";
+  }finally{
+    busy=false;
+    $("refresh").disabled=false;
+    $("refresh").textContent="REFRESH ANALYSIS";
   }
-
-  const strength=Math.min(75,50+Math.abs(score)*6);
-
-  document.getElementById("price").textContent=
-
-   "$"+price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
-
-  document.getElementById("updated").textContent=
-
-   "Last updated: "+new Date().toLocaleTimeString();
-
-  signalEl.textContent=direction;
-
-  signalEl.className=className;
-
-  document.getElementById("strength").textContent=
-
-   "Signal strength: "+strength+"% (heuristic, not win probability)";
-
-  document.getElementById("reason").textContent=reasons.join(" • ");
-
-  document.getElementById("rsi").textContent=currentRSI.toFixed(2);
-
-  document.getElementById("ema9").textContent=ema9.toFixed(2);
-
-  document.getElementById("ema21").textContent=ema21.toFixed(2);
-
-  document.getElementById("macd").textContent=macd.toFixed(2);
-
-  document.getElementById("buy").textContent=
-
-   Math.round(((score+4)/8)*100)+"%";
-
-  document.getElementById("sell").textContent=
-
-   Math.round(((4-score)/8)*100)+"%";
-
-  document.getElementById("analysis").textContent=
-
-   "BTC is currently showing "+direction+
-
-   " conditions. The technical score is "+score+
-
-   " out of 4. RSI is "+currentRSI.toFixed(1)+
-
-   ". This is a rules-based estimate, not a validated forecast.";
-
- }catch(error){
-
-  signalEl.textContent="DATA ERROR";
-
-  signalEl.className="hold";
-
-  document.getElementById("reason").textContent=
-
-   error.message+". Try refreshing.";
-
- }
-
 }
 
+$("refresh").addEventListener("click",updateData);
+
+window.addEventListener("online",updateData);
+
+window.addEventListener("offline",()=>{
+  clearSignal("Internet connection lost");
+  $("connection").textContent="● Offline";
+  $("connection").className="status down";
+});
+
 updateData();
-
-setInterval(updateData,30000);
-
+setInterval(updateData,60000);
 </script>
 
 </body>
-
 </html>
