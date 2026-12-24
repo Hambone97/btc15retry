@@ -31,9 +31,21 @@ test('dashboard renders both target guides and independent rounds using mocked e
   assert.equal((ids.get('targetLegend').innerHTML.match(/\$92,500\.00/g)||[]).length,2);
   assert.ok(strokes.includes('#53c9ff'));assert.ok(strokes.includes('#c694ff'));
   assert.ok(ids.get('chartStatus').textContent.includes('candles'));
+  // Drive actual app trade processing and model indicators, not prefilled UI.
+  for(let i=2;i<=4;i++){now=base+i*1000;run(s,"trade(92600,Date.now(),'Coinbase',"+(100+i)+");render()");}
+  assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,2);
+  for(let i=5;i<=7;i++){now=base+i*1000;run(s,"trade(91000,Date.now(),'Coinbase',"+(100+i)+");render()");}
+  assert.equal((ids.get('forecast').innerHTML.match(/FLIP ALERT · UP → DOWN/g)||[]).length,2);
+  assert.equal((ids.get('forecast').innerHTML.match(/Live direction opposes the lock/g)||[]).length,2);
+  assert.ok(ids.get('flipAnnouncement').textContent.includes('5 minute flip alert'));
+  assert.ok(ids.get('flipAnnouncement').textContent.includes('15 minute flip alert'));
+  assert.ok(ids.get('signalHistory').innerHTML.includes('UP → DOWN'));
+  s=load();await new Promise(setImmediate);run(s,'render();draw()');
+  assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,2);
+  assert.equal((ids.get('forecast').innerHTML.match(/FLIP ALERT · UP → DOWN/g)||[]).length,2);
   now=base+5*minute+1000;await run(s,'refresh(true)');run(s,'render();draw()');
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,600.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,500.00'));
-  assert.ok(ids.get('stats').innerHTML.includes('1 CORRECT'));
+  assert.ok(ids.get('stats').innerHTML.includes('1 CORRECT'));assert.ok(ids.get('lockStats').innerHTML.includes('1 CORRECT'));assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,1);
   s=load();await new Promise(setImmediate);run(s,'render();draw()');
   assert.equal(run(s,'state.pending.length'),2);
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,600.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,500.00'));

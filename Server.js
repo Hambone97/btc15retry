@@ -4,13 +4,13 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
 const {WebSocketServer}=WebSocket;
 const env=process.env,token=env.DASHBOARD_TOKEN||'',origin=env.ALLOWED_ORIGIN||'';
 if((env.KALSHI_API_KEY_ID||env.POLYMARKET_UP_ASSET_ID||env.ALPACA_API_KEY)&&!token)throw Error('Set a private DASHBOARD_TOKEN before enabling optional feeds.');
-const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/model.js':'model.js','/style.css':'style.css'};
+const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/model.js':'model.js','/style.css':'style.css','/legacy-index.html':'legacy-index.html'};
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/health'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true}));return;}
   const file=files[url.pathname];if(!file){res.writeHead(404);res.end('Not found');return;}
   res.setHeader('Content-Type',file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript');
-  fs.createReadStream(path.join(__dirname,file)).pipe(res);
+  const stream=fs.createReadStream(path.join(__dirname,file));stream.on('error',()=>{if(!res.headersSent)res.writeHead(500);res.end('Unable to read dashboard file');});stream.pipe(res);
 });
 const wss=new WebSocketServer({noServer:true,maxPayload:4096}),clients=new Set(),sources={};
 const equal=(a,b)=>{const x=Buffer.from(String(a)),y=Buffer.from(String(b));return x.length===y.length&&crypto.timingSafeEqual(x,y);};
@@ -41,8 +41,11 @@ function stream(name,url,options,subscribe,onMessage,ping){
 function stamp(value){if(value==null||value==='')return null;const n=Number(value);if(Number.isFinite(n)&&n>0)return n<1e12?n*1000:n;const t=Date.parse(value);return Number.isFinite(t)?t:null;}
 const val=x=>x!==null&&x!==undefined&&x!==''&&Number.isFinite(Number(x))?Number(x):NaN;
 function quote(name,bid,ask,t,expiry,market){
-  bid=val(bid);ask=val(ask);if(!Number.isFinite(bid)||!Number.isFinite(ask)||bid<0||ask>1||ask<bid||ask-bid>.25||Date.now()>=expiry)return;
-  publish(name,{status:'Live',price:(bid+ask)/2,spread:ask-bid,eventTime:stamp(t),receivedAt:Date.now(),expiry,market});
+  const now=Date.now(),eventTime=stamp(t),previous=sources[name]?.eventTime;
+  if(!Number.isFinite(eventTime)||eventTime>now+1000||now-eventTime>30000||(Number.isFinite(previous)&&eventTime<previous))return;
+  bid=val(bid);ask=val(ask);
+  if(!Number.isFinite(bid)||!Number.isFinite(ask)||bid<0||ask>1||ask<bid||ask-bid>.25||now>=expiry){publish(name,{status:'Unavailable / wide or expired quote',receivedAt:0,eventTime,expiry,market});return;}
+  publish(name,{status:'Live',price:(bid+ask)/2,spread:ask-bid,eventTime,receivedAt:now,expiry,market});
 }
 function startKalshi(){
   const ticker=env.KALSHI_UP_TICKER,expiry=Date.parse(env.KALSHI_EXPIRY||'');
@@ -79,7 +82,7 @@ function startSpy(){
       if(m.T==='success'&&m.msg==='authenticated')ws.send(JSON.stringify({action:'subscribe',trades:['SPY']}));
       if(m.T==='error')unavailable('spy','Authentication or subscription error');
       if(m.T!=='t'||m.S!=='SPY')continue;
-      const p=val(m.p),time=stamp(m.t);if(!(p>0)||!time||Date.now()-time>30000)continue;
+      const p=val(m.p),time=stamp(m.t);if(!(p>0)||!time||Date.now()-time>30000||time>Date.now()+1000||time<(points.at(-1)?.time||0))continue;
       points=points.filter(x=>x.time>=time-360000);points.push({p,time});const base=points.find(x=>x.time>=time-300000&&x.time<=time-240000);
       publish('spy',{status:'Live '+feed.toUpperCase(),price:p,eventTime:time,receivedAt:Date.now(),change:base?(p/base.p-1)*100:null});
     }
