@@ -40,12 +40,15 @@ test('dashboard renders both target guides and independent rounds using mocked e
   };
   function load(){
     const sandbox=vm.createContext({Date:Clock,document:doc,window:{addEventListener(){}},URL,location:{hostname:'test.github.io',protocol:'https:'},devicePixelRatio:1,WebSocket:ws,fetch,AbortController,performance,console,setInterval(){},setTimeout(){},clearTimeout(){},localStorage:{getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)}});
-    vm.runInContext(read('model.js'),sandbox);vm.runInContext(read('market-targets.js'),sandbox);vm.runInContext(read('app.js'),sandbox);
+    vm.runInContext(read('model.js'),sandbox);vm.runInContext(read('market-targets.js'),sandbox);vm.runInContext(read('continuous-learning.js'),sandbox);vm.runInContext(read('app.js'),sandbox);
     return sandbox;
   }
   const run=(s,code)=>vm.runInContext(code,s);
   let s=load();await new Promise(setImmediate);run(s,'render();draw()');
   assert.equal(run(s,'state.pending.length'),2);
+  assert.equal(run(s,'learning.captured'),5);
+  assert.ok(ids.get('continuousLearning').innerHTML.includes('Polymarket 5m'));
+  run(s,'render();render()');assert.equal(run(s,'learning.captured'),5);
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,503.00'));
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,508.00'));
@@ -83,6 +86,8 @@ test('dashboard renders both target guides and independent rounds using mocked e
   assert.ok(run(s,'quoteFor(Markets.active(Date.now())[0])')?.up!==null);
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
   assert.ok(ids.get('marketStats').innerHTML.includes('1'),'official final outcome counted');
+  assert.equal(run(s,"Learn.report(learning,'Spot|5').rounds"),1);
+  assert.equal(run(s,"Learn.report(learning,'Polymarket|5').rounds"),1);
   webFallback=true;await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,603.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
   assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[0].id].source'),'Polymarket page');

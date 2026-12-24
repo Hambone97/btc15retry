@@ -1,0 +1,85 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const L=require('../continuous-learning.js'),M=L.M,t=Date.UTC(2026,11,24,20,30);
+const spot={scope:'Spot|5',kind:'spot',h:5,time:t,target:t+5*M,venue:'Coinbase',entry:90000};
+const market={scope:'Polymarket|5',kind:'market',h:5,time:t,target:t+5*M,entry:90003,marketId:'btc-updown-5m-'+t/1000,verified:true};
+const candles=Array.from({length:60},(_,i)=>({time:t-(59-i)*M,open:89900+i,high:89912+i,low:89892+i,close:89905+i,volume:i+1}));
+const base={score:.22,direction:1,agreement:22,features:{e9:90010,e21:89990,rsi:60,hist:3}};
+const at=(i,s=spot)=>s.time+Math.floor((s.target-s.time-10000)*(i+.25)/L.BUCKETS);
+const observation=n=>({now:n,eventTime:n,receivedAt:n});
+function evalAt(state,s,n){return L.evaluate(state,s.scope,base,candles,90010,{entry:s.entry,remaining:s.target-n,span:s.target-s.time,now:n,otherScore:-.5});}
+const snap=(state,s,i)=>L.capture(state,s,observation(at(i,s)),evalAt(state,s,at(i,s)));
+const close=(s,value)=>new Map([[s.target-M,{time:s.target-M,close:value}]]);
+test('11 real checkpoints per window; duplicate, future, stale, late and unverified samples excluded',()=>{
+  const s=L.init();
+  for(let i=0;i<11;i++){assert.equal(snap(s,spot,i),true);assert.equal(snap(s,spot,i),false);}
+  assert.equal(s.captured,11);
+  const m=evalAt(s,market,at(0,market));
+  assert.equal(L.capture(s,{...market,verified:false},observation(at(0)),m),false);
+  assert.equal(L.capture(s,market,{now:at(1),eventTime:at(1)-6000,receivedAt:at(1)},m),false);
+  assert.equal(L.capture(s,market,{now:at(1),eventTime:at(1)+2000,receivedAt:at(1)},m),false);
+  assert.equal(L.capture(s,market,observation(market.target-9999),m),false);
+  assert.equal(L.capture(s,market,{now:at(1),eventTime:at(0),receivedAt:at(0)},m),false);
+  assert.equal(L.report(s,'Spot|5').rounds,0);
+  assert.equal(L.report(s,'Spot|5').pendingPoints,11);
+});
+test('11 correlated checkpoints count as one round, with one normalized weight update',()=>{
+  const a=L.init(),b=L.init(),evaluation=evalAt(a,spot,at(0));
+  L.capture(a,spot,observation(at(0)),evaluation);
+  for(let i=0;i<11;i++)L.capture(b,spot,observation(at(i)),evaluation);
+  assert.equal(L.resolveSpot(b,close(spot,90100),'Kraken',spot.target),false);
+  assert.equal(L.resolveSpot(b,close(spot,90100),'Coinbase',spot.target-1),false);
+  assert.equal(L.resolveSpot(b,new Map(),'Coinbase',spot.target),false);
+  for(const s of [a,b])assert.equal(L.resolveSpot(s,close(spot,90100),'Coinbase',spot.target),true);
+  assert.deepEqual(a.models['Spot|5'].weights,b.models['Spot|5'].weights);
+  assert.equal(L.report(b,'Spot|5').rounds,1);assert.equal(L.report(b,'Spot|5').checkpoints,11);
+  assert.equal(L.report(b,'Spot|5').baselineHit,1);
+  const restored=L.restore(JSON.parse(JSON.stringify(b)));
+  assert.equal(L.report(restored,'Spot|5').n,1);
+  assert.equal(L.report(restored,'Spot|5').lastUpdate,spot.target);
+  assert.equal(L.resolveSpot(restored,close(spot,90100),'Coinbase',spot.target+100),false);
+  assert.equal(snap(restored,spot,0),false);
+});
+test('pending checkpoints survive refresh; neutral, expiry and official settlement never fabricate directional outcomes',()=>{
+  let s=L.init();snap(s,spot,0);snap(s,market,0);s=L.restore(JSON.parse(JSON.stringify(s)));
+  assert.equal(snap(s,spot,0),false);assert.equal(snap(s,spot,1),true);
+  L.resolveSpot(s,close(spot,spot.entry),'Coinbase',spot.target);
+  assert.equal(L.report(s,'Spot|5').neutral,1);assert.equal(L.report(s,'Spot|5').rounds,0);
+  const result={...market,market:'Polymarket',id:'Polymarket|5|'+t,actual:-1,manual:false};
+  assert.equal(L.resolveMarkets(s,[{...result,entry:90000}],market.target),false);
+  assert.equal(L.resolveMarkets(s,[{...result,marketId:'wrong'}],market.target),false);
+  assert.equal(L.resolveMarkets(s,[{...result,manual:true}],market.target),false);
+  assert.equal(L.resolveMarkets(s,[result],market.target),true);
+  assert.equal(L.report(s,'Polymarket|5').rounds,1);
+  assert.equal(L.report(s,'Polymarket|5').baselineHit,0);
+  const next={...market,time:t+5*M,target:t+10*M,marketId:'next'};
+  snap(s,next,0);
+  assert.equal(L.invalidateChangedMarket(s,{...next,entry:next.entry+1},next.time+100),true);
+  assert.equal(L.report(s,next.scope).invalidated,1);
+  snap(s,{...next,entry:next.entry+1},1);
+  L.expire(s,next.target+4*60*M+1);
+  assert.equal(L.report(s,next.scope).expired,1);
+  assert.equal(L.report(s,next.scope).rounds,1);
+});
+test('features require contiguous data; actual volume, cross-horizon and valid order books contribute; unsupported Kalshi 5m is not learned',()=>{
+  const s=L.init(),context={otherScore:-.5,entry:90000,remaining:M,span:5*M,now:t,polymarket:{kind:'book',up:.7,upBid:.69,upAsk:.71},kalshi:{kind:'snapshot',up:.9}};
+  const v=L.vector(candles,90010,base,context);
+  assert.equal(v.x.length,29);assert.ok(v.x.every(x=>Number.isFinite(x)&&Math.abs(x)<=1));
+  const f=name=>v.x[L.FEATURES.indexOf(name)];
+  assert.equal(f('otherHorizon'),-.5);assert.equal(f('volumePresent'),1);assert.equal(f('polyPresent'),1);assert.equal(f('kalshiPresent'),0);
+  assert.equal(L.vector(candles.filter((_,i)=>i!==2),90010,base,context),null);
+  assert.equal(L.capture(s,{...market,scope:'Kalshi|5'},observation(at(0)),evalAt(s,market,at(0))),false);
+});
+test('challenger remains shadow-only until sufficient two-sided out-of-sample evidence, then reverts if it deteriorates',()=>{
+  const s=L.init(),m=s.models['Spot|5'];
+  m.weights[0]=1;
+  const f=()=>evalAt(s,spot,at(0));
+  assert.deepEqual({...f().forecast,adaptive:undefined},{...base,adaptive:undefined});
+  const records=Array.from({length:30},(_,i)=>({time:t+i*5*M,actual:i<15?1:-1,baselineLoss:.28,challengerLoss:.2,deployedLoss:.28,baselineHit:.5,challengerHit:.6,deployedHit:.5}));
+  m.recent=records.slice(0,29);assert.equal(f().enabled,false);
+  m.recent=records.map(r=>({...r,actual:1}));assert.equal(f().enabled,false);
+  m.recent=records;assert.equal(f().enabled,true);assert.ok(f().blend>=.15&&f().blend<=.3);assert.ok(f().forecast.score>base.score);
+  assert.equal(evalAt(s,market,at(0)).enabled,false);
+  m.recent=records.map(r=>({...r,challengerLoss:.35}));assert.equal(f().enabled,false);assert.equal(f().forecast.score,base.score);
+});

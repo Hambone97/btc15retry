@@ -63,3 +63,47 @@ The dashboard must be active to collect and learn; iOS may suspend it in the bac
 ## Validation
 
 Run npm test for model and mocked-dashboard checks, including official target matching, provider revisions, user-entered target verification, lock and flip confirmation, migration, and independent scoring. Run node --check Server.js and node --check app.js for syntax. Optional live feeds require configured accounts and have not been verified end-to-end.
+
+## Version 12 — continuous checkpoint learning
+
+The original opening forecasts, locks, results, official target lines, chart corrections
+and music remain in place. `continuous-learning.js` adds an independent adaptive
+layer on the live readings for BTC spot 5m / 15m, Polymarket 5m / 15m and Kalshi 15m.
+There is no invented Kalshi 5-minute market.
+
+- Up to 11 fresh, distinct checkpoints per round (1,000% more potential observations
+  than a single opening observation). Each bucket may contribute only one snapshot,
+  and snapshots stop ten seconds before expiry. Both exchange event time and browser
+  receipt time must be in the same bucket. A resolved round has total training weight
+  of exactly one, regardless of how many snapshots were captured.
+- 29 bounded input terms include the original indicator score, other horizon, trend,
+  returns, momentum, volatility, range, candle shape, available historical volume,
+  exact target gap, time remaining, available matching order books, and session time.
+  Missing quotes/volume are explicitly flagged. Spot labels use the exact confirmed
+  close on the same venue; official markets use provider settlement for the exact
+  verified market and target. Provisional/user-entered targets, revised targets, missing
+  closes and expired samples do not become directional training labels.
+- A bounded online logistic correction learns from resolved directional outcomes.
+  The original and challenger readings are recorded before the outcome is known.
+  A separate recent evaluation for each scope (up to 120 settled directional rounds)
+  compares mean directional lean hits and squared error of score-derived probability
+  proxies. The challenger remains in shadow until at least 30 rounds, including eight
+  of each direction, a score-error improvement of 0.005, and no lower hit rate.
+  Once qualified, it contributes 15–30% to the live score. If it loses qualification,
+  the original engine controls the reading again. These are conservative heuristic
+  gates, not statistical proof or guaranteed accuracy; the scores are not calibrated
+  probabilities and checkpoints/scopes are correlated. Opening forecasts remain
+  immutable and the original performance and lock statistics stay separate.
+- The Continuous adaptive learning panel shows collected and learned checkpoints,
+  independent per-scope round counts, shadow/live status, comparative performance,
+  strongest correction weights, and observed trend/volatility/time regimes.
+  The new state is saved separately in browser localStorage
+  (`btcContinuousLearning_v1`), included in the existing JSON export and cleared by
+  the existing explicit reset. Older learning data is retained under its prior keys.
+
+Learning runs when the dashboard is active with fresh data, not when an iPhone
+suspends the page or the browser is closed. A continuously running backend learner
+would be a separate deployment. The upgrade does not increase external exchange
+feed speed or fabricate unavailable provider data. It does not place trades.
+
+Run all regression and learning tests with `npm test`.
