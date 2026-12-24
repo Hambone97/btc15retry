@@ -5,7 +5,7 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
   const M=60000,RECOVERY=4*60*M,MIN_LEFT=10000;
-  const markets=[['Polymarket',5],['Polymarket',15],['Kalshi',15]];
+  const markets=[['Polymarket',5],['Polymarket',15]];
   const n=x=>(typeof x==='number'||(typeof x==='string'&&x.trim()!==''))&&Number.isFinite(Number(x))?Number(x):null;
   const positive=x=>{const v=n(x);return v!==null&&v>0?v:null;};
   const date=x=>typeof x==='string'?Date.parse(x):NaN;
@@ -41,7 +41,7 @@
     const matching=candidates.filter(m=>m.slug===s.slug);
     const m=matching.length===1?matching[0]:candidates.length===1?candidates[0]:null;
     if(!m)return null;
-    let labels=array(m.outcomes),prices=array(m.outcomePrices??m.outcome_prices),tokens=array(m.clobTokenIds??m.clob_token_ids);
+    let labels=array(m.outcomes),prices=array(m.outcomePrices??m.outcome_prices),tokens=array(m.version==='v2'?m.positionIds:(m.clobTokenIds??m.clob_token_ids));
     if(!labels.length&&m.outcomes&&typeof m.outcomes==='object'){
       const entries=Object.values(m.outcomes).filter(o=>o&&typeof o==='object');
       labels=entries.map(o=>o.label);prices=entries.map(o=>o.price);tokens=entries.map(o=>o.positionId??o.tokenId);
@@ -133,7 +133,9 @@
       const meta=event.eventMetadata??event.event_metadata??{};
       // The Gamma event's price metadata, when present, is the market's own
       // reference. No order book odds, spot candles or prior-window fallback.
-      const entry=positive(meta.priceToBeat??meta.price_to_beat);
+      const mm=(event.markets||[]).find(m=>m.slug===s.slug)||((event.markets||[]).length===1?event.markets[0]:null);
+      const nested=mm?.eventMetadata??mm?.event_metadata??{};
+      const entry=positive(meta.priceToBeat??meta.price_to_beat??nested.priceToBeat??nested.price_to_beat);
       const exit=now>=s.target?positive(meta.finalPrice??meta.final_price):null;
       const actual=entry!==null&&exit!==null?(exit>=entry?1:-1):null;
       return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual,source:'Gamma',sourceRank:2,quote:parsePolyQuote(event,s,now)};
