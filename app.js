@@ -1,10 +1,11 @@
 'use strict';
 const $=id=>document.getElementById(id),M=60000,Model=BTCModel,Markets=BTCMarketTargets,Learn=BTCContinuousLearning,LEARN_KEY='btcContinuousLearning_v1',MARKET_KEY='btcOfficialTargets_v1',KEY='btcAdaptivePredictor_learning_v7',V6_KEY='btcAdaptivePredictor_learning_v6',LEGACY_KEY='btcAdaptivePredictor_learning_v5',H=Model.H;
-const money=x=>Number.isFinite(x)?x.toLocaleString('en-US',{style:'currency',currency:'USD'}):'—';
+const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
+const money=x=>Number.isFinite(x)?usd.format(x):'—';
 const et=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'});
 const fmt=t=>Number.isFinite(t)?et.format(t):'—';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const status=(id,v)=>$(id).textContent=v;
+const status=(id,v)=>{const el=$(id);if(el&&el.textContent!==v)el.textContent=v;};
 let state=Model.init(),storageOK=true;
 try{
   for(const key of [KEY,V6_KEY,LEGACY_KEY]){
@@ -13,6 +14,7 @@ try{
     state=Model.migrate(parsed);if(key!==KEY)localStorage.setItem(KEY,JSON.stringify(state));break;
   }
 }catch{storageOK=false;}
+let quoteDirty=false,liveStructureDirty=true,lastRoundMaintenance=0,maintenanceBoundary=-1,lastLiveAlertFresh=null,forecastProcessing=null;
 let learning=Learn.init(),learningStorageOK=true,baseForecasts={},marketForecasts={},lastLearningCheck=0;
 try{learning=Learn.restore(JSON.parse(localStorage.getItem(LEARN_KEY)||'null'));}catch{learningStorageOK=false;}
 function saveLearning(){try{localStorage.setItem(LEARN_KEY,JSON.stringify(learning));learningStorageOK=true;}catch{learningStorageOK=false;}}
@@ -30,9 +32,9 @@ function ingestTargets(items){
     if(active.has(item.id)&&d?.id===item.id){
       if(d.quote&&Number.isFinite(d.quote.at)&&d.quote.at<=now+5000){
         const old=marketQuotes.get(item.id);
-        if(!old||d.quote.at>=old.at){marketQuotes.set(item.id,d.quote);if(d.quote.tokens&&old?.tokens&&(old.tokens.up!==d.quote.tokens.up||old.tokens.down!==d.quote.tokens.down)){marketBooks.delete(item.id);quotePolls.delete(item.id);quoteRequests.delete(item.id);}}
+        if(!old||d.quote.at>=old.at){marketQuotes.set(item.id,d.quote);quoteDirty=true;if(d.quote.tokens&&old?.tokens&&(old.tokens.up!==d.quote.tokens.up||old.tokens.down!==d.quote.tokens.down)){marketBooks.delete(item.id);quotePolls.delete(item.id);quoteRequests.delete(item.id);}}
       }
-      if(Number.isFinite(d.provisionalEntry)&&d.provisionalEntry>0&&!marketState.rounds[item.id]){provisionalTargets.set(item.id,{entry:d.provisionalEntry,source:d.source});dirty=true;}
+      if(Number.isFinite(d.provisionalEntry)&&d.provisionalEntry>0&&!marketState.rounds[item.id]){provisionalTargets.set(item.id,{entry:d.provisionalEntry,source:d.source});dirty=true;liveStructureDirty=true;}
       if(Number.isFinite(d.benchmarkPrice)&&d.benchmarkPrice>0&&Number.isFinite(d.benchmarkAt)&&d.benchmarkAt<=now+5000&&now-d.benchmarkAt<30000){
         const old=providerBenchmarks.get(item.id);if(!old||d.benchmarkAt>=old.at)providerBenchmarks.set(item.id,{price:d.benchmarkPrice,at:d.benchmarkAt});
       }
@@ -46,7 +48,7 @@ function ingestTargets(items){
   if(changed){
     for(const r of Object.values(marketState.rounds))if(!r.manual&&Learn.invalidateChangedMarket(learning,{scope:r.market+'|'+r.h,time:r.time,entry:r.entry,marketId:r.marketId},now))saveLearning();
     if(Learn.resolveMarkets(learning,marketState.history,now))saveLearning();
-    saveMarkets();dirty=true;recalc();
+    saveMarkets();dirty=true;liveStructureDirty=true;recalc();
   }
 }
 function quoteFor(s,now=Date.now()){
@@ -76,7 +78,7 @@ function connectPolyOrders(){
   let socket;try{socket=new WebSocket('wss://ws-subscriptions-clob.polymarket.com/ws/market');polySocket=socket;}catch{return;}
   socket.onopen=()=>{if(polySocket!==socket)return;try{socket.send(JSON.stringify({type:'market',assets_ids:assets,custom_feature_enabled:true}));polySocketHeartbeat=Date.now();polySocketSeen=Date.now();}catch{}};
   socket.onmessage=e=>{if(polySocket!==socket)return;polySocketSeen=Date.now();if(e.data==='PONG')return;try{
-    for(const q of Markets.parseSocketQuotes(JSON.parse(e.data),Date.now())){if(!assets.includes(q.asset))continue;const last=polyAssetQuotes.get(q.asset);if(!last||q.at>=last.at)polyAssetQuotes.set(q.asset,q);}
+    for(const q of Markets.parseSocketQuotes(JSON.parse(e.data),Date.now())){if(!assets.includes(q.asset))continue;const last=polyAssetQuotes.get(q.asset);if(!last||q.at>=last.at){polyAssetQuotes.set(q.asset,q);quoteDirty=true;}}
   }catch{}};
   socket.onerror=()=>{if(polySocket===socket)try{socket.close();}catch{}};
   socket.onclose=()=>{if(polySocket===socket){polySocket=null;polySocketRetry=Date.now()+5000;}};
@@ -91,7 +93,7 @@ async function refreshMarketBooks(force=false){
     const tag={at:now};quoteRequests.set(s.id,tag);quotePolls.set(s.id,now);
     try{const q=await Markets.fetchPolyBooks(tokens,json,Date.now);
       const latest=marketQuotes.get(s.id)?.tokens;
-      if(q&&quoteRequests.get(s.id)===tag&&Date.now()<s.target&&latest?.up===tokens.up&&latest?.down===tokens.down)marketBooks.set(s.id,q);
+      if(q&&quoteRequests.get(s.id)===tag&&Date.now()<s.target&&latest?.up===tokens.up&&latest?.down===tokens.down){marketBooks.set(s.id,q);quoteDirty=true;}
     }catch{}
     finally{if(quoteRequests.get(s.id)===tag)quoteRequests.delete(s.id);}
   }));
@@ -128,16 +130,16 @@ async function refreshMarketTargets(force=false){
   }));
 }
 function releaseBackendRequests(){for(const [id,p] of marketRequests)if(p.backend){marketRequests.delete(id);marketPolls.delete(id);}}
-function learningContext(h,entry,start,target,now){
-  const active=Markets.active(now),quote=market=>{const slot=active.find(s=>s.market===market&&s.h===h);return slot?quoteFor(slot,now):null;};
-  return {entry,remaining:target-now,span:target-start,otherScore:baseForecasts[h===5?15:5]?.score,polymarket:quote('Polymarket'),kalshi:quote('Kalshi'),now};
+function learningContext(h,entry,start,target,now,quotes){
+  const q=quotes[h]||{};
+  return {entry,remaining:target-now,span:target-start,otherScore:baseForecasts[h===5?15:5]?.score,polymarket:q.Polymarket,kalshi:q.Kalshi,now};
 }
-function updateMarketPredictions(recent){
+function updateMarketPredictions(prepared,now,current,quotes){
   marketForecasts={};
-  if(!alertFresh()){marketTrackers={};return;}
+  if(!alertFresh(now)){marketTrackers={};return;}
   let changed=false,learned=false;
-  const now=Date.now(),obs={now,eventTime,receivedAt,venue,price,seq:tickSeq};
-  const current=Markets.active(now),ids=new Set(current.map(r=>r.id));
+  const obs={now,eventTime,receivedAt,venue,price,seq:tickSeq};
+  const ids=new Set(current.map(r=>r.id));
   for(const id of Object.keys(marketTrackers))if(!ids.has(id))delete marketTrackers[id];
   for(const spec of current){
     const r=marketState.rounds[spec.id];if(!r)continue;
@@ -146,7 +148,7 @@ function updateMarketPredictions(recent){
     if(base&&!r.manual&&r.verifiedAt<=now){
       const sample={kind:'market',scope:r.market+'|'+r.h,h:r.h,time:r.time,target:r.target,entry:r.entry,marketId:r.marketId,verified:true};
       learned=Learn.invalidateChangedMarket(learning,sample,now)||learned;
-      const evaluation=Learn.evaluate(learning,sample.scope,base,recent,price,learningContext(r.h,r.entry,r.time,r.target,now));
+      const evaluation=Learn.evaluatePrepared(learning,sample.scope,base,prepared,learningContext(r.h,r.entry,r.time,r.target,now,quotes));
       if(evaluation){f=evaluation.forecast;learned=Learn.capture(learning,sample,obs,evaluation)||learned;}
     }
     marketForecasts[r.id]=f;
@@ -156,12 +158,12 @@ function updateMarketPredictions(recent){
     changed=Model.observeRound({monitors:{[r.h+'|'+r.time]:r}},r.h,tracker,f,obs)||changed;
   }
   if(learned)saveLearning();
-  if(changed){saveMarkets();dirty=true;}
+  if(changed){saveMarkets();dirty=true;liveStructureDirty=true;}
 }
 
-let candles=[],confirmed=new Map(),extraSamples=[],venue='Coinbase',price=null,eventTime=0,receivedAt=0,processing=null,ws=null,wsTimer=null,backend=null,backendTimer=null,backendGeneration=0,lastTick=0,restBusy=false,lastSeed=0,dirty=true,lastUI=0,marketError='',forecasts={},sources={},seen=new Set(),lastTradeId=null,tickSeq=0,tracker={},announced={},recoveryBusy=false,lastRecovery=0;
-const alertFresh=()=>fresh()&&Date.now()-eventTime<=5000&&Date.now()-receivedAt<=5000;
-const fresh=()=>price>0&&Date.now()-eventTime<15000&&Date.now()-receivedAt<15000&&receivedAt<=Date.now()&&eventTime<=Date.now()+1000;
+let candles=[],confirmed=new Map(),extraSamples=[],venue='Coinbase',price=null,eventTime=0,receivedAt=0,processing=null,ws=null,wsTimer=null,backend=null,backendTimer=null,backendGeneration=0,restBusy=false,lastSeed=0,dirty=true,lastUI=0,marketError='',forecasts={},sources={},seen=new Set(),lastTradeId=null,tickSeq=0,tracker={},announced={},recoveryBusy=false,lastRecovery=0;
+const alertFresh=(now=Date.now())=>fresh(now)&&now-eventTime<=5000&&now-receivedAt<=5000;
+const fresh=(now=Date.now())=>price>0&&now-eventTime<15000&&now-receivedAt<15000&&receivedAt<=now&&eventTime<=now+1000;
 function validC(c){return [c.time,c.open,c.high,c.low,c.close].every(Number.isFinite)&&c.time%M===0&&c.low>0&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close);}
 function merge(rows,requestedAt){
   const map=new Map(candles.map(c=>[c.time,c]));
@@ -177,11 +179,11 @@ function merge(rows,requestedAt){
   confirmed=new Map([...confirmed.entries()].sort((a,b)=>a[0]-b[0]).slice(-300));
   dirty=true;
 }
-function switchVenue(v){if(venue===v)return;venue=v;candles=[];confirmed=new Map();price=null;eventTime=receivedAt=0;lastSeed=0;seen.clear();lastTradeId=null;tracker={};marketTrackers={};forecasts={};baseForecasts={};marketForecasts={};dirty=true;}
-function extras(h=15){
-  const out={};for(const k of ['kalshi','polymarket','spy']){const s=sources[k];if(!s||!Number.isFinite(s.receivedAt)||Date.now()-s.receivedAt>30000||s.receivedAt>Date.now()+5000||!Number.isFinite(s.eventTime)||Date.now()-s.eventTime>30000||s.eventTime>Date.now()+5000||!s.status?.startsWith('Live'))continue;
+function switchVenue(v){if(venue===v)return;venue=v;candles=[];confirmed=new Map();price=null;eventTime=receivedAt=0;lastSeed=0;seen.clear();lastTradeId=null;tracker={};marketTrackers={};forecasts={};baseForecasts={};marketForecasts={};dirty=true;liveStructureDirty=true;}
+function extras(h=15,now=Date.now(),active=Markets.active(now)){
+  const out={};for(const k of ['kalshi','polymarket','spy']){const s=sources[k];if(!s||!Number.isFinite(s.receivedAt)||now-s.receivedAt>30000||s.receivedAt>now+5000||!Number.isFinite(s.eventTime)||now-s.eventTime>30000||s.eventTime>now+5000||!s.status?.startsWith('Live'))continue;
     if(k==='spy'){if(Number.isFinite(s.change))out.spy=Math.max(-1,Math.min(1,s.change/.15));}
-    else {const slot=Markets.active(Date.now()).find(r=>r.h===h&&r.market===(k==='kalshi'?'Kalshi':'Polymarket'));const expected=slot&&(k==='kalshi'?marketState.rounds[slot.id]?.marketId:marketQuotes.get(slot.id)?.tokens?.up);if(slot&&expected&&String(s.market)===String(expected)&&s.expiry===slot.target&&Number.isFinite(s.price)&&s.price>=0&&s.price<=1)out[k]=(s.price-.5)*2;}
+    else {const slot=active.find(r=>r.h===h&&r.market===(k==='kalshi'?'Kalshi':'Polymarket'));const expected=slot&&(k==='kalshi'?marketState.rounds[slot.id]?.marketId:marketQuotes.get(slot.id)?.tokens?.up);if(slot&&expected&&String(s.market)===String(expected)&&s.expiry===slot.target&&Number.isFinite(s.price)&&s.price>=0&&s.price<=1)out[k]=(s.price-.5)*2;}
   }
   // Public quotes are display-only for this bugfix: do not silently change the model's trained weights or lock criteria.
   // There is no Kalshi 5-minute contract. Do not apply its 15m quote there.
@@ -197,6 +199,7 @@ function boundaryExtras(start,h){
   const v=extraSamples.filter(x=>x.time<=start&&start-x.time<=1000).at(-1)?.values?.[h]||{};return Number.isFinite(v.spy)?{spy:v.spy}:{};
 }
 function processRounds(now=Date.now()){
+  lastRoundMaintenance=now;maintenanceBoundary=Model.roundStart(now,5);
   let learned=Learn.resolveSpot(learning,confirmed,venue,now);
   if(now-lastLearningCheck>=2000){lastLearningCheck=now;learned=Learn.resolveMarkets(learning,marketState.history,now)||learned;}
   if(learned)saveLearning();
@@ -207,28 +210,37 @@ function processRounds(now=Date.now()){
     // A late-joining page can still make a live lock without backdating an opening forecast.
     if(fresh())changed=Model.ensureMonitor(state,h,confirmed,now,venue)||changed;
   }
-  if(changed){save();dirty=true;}
+  if(changed){save();dirty=true;liveStructureDirty=true;}
 }
 function recalc(){
-  if(!fresh()||candles.length<60){forecasts={};baseForecasts={};marketForecasts={};tracker={};marketTrackers={};return;}
+  const started=performance.now(),now=Date.now();
+  quoteDirty=false;
+  // Every accepted tick receives the full model. Only the screen paint is
+  // throttled. A stale or broken candle sequence still invalidates the signals.
+  if(!fresh(now)||candles.length<60){forecasts={};baseForecasts={};marketForecasts={};tracker={};marketTrackers={};forecastProcessing=null;return;}
   const recent=candles.slice(-60);
-  if(recent.at(-1).time!==Math.floor(eventTime/M)*M||recent.some((c,i)=>i&&c.time-recent[i-1].time!==M)){forecasts={};baseForecasts={};marketForecasts={};tracker={};marketTrackers={};return;}
+  if(recent.at(-1).time!==Math.floor(eventTime/M)*M||recent.some((c,i)=>i&&c.time-recent[i-1].time!==M)){forecasts={};baseForecasts={};marketForecasts={};tracker={};marketTrackers={};forecastProcessing=null;return;}
   let changed=false,learned=false;
-  const now=Date.now(),obs={now,eventTime,receivedAt,venue,price,seq:tickSeq};
-  baseForecasts=Object.fromEntries(H.map(h=>[h,Model.predict(state,h,recent,price,extras(h))]));
+  const obs={now,eventTime,receivedAt,venue,price,seq:tickSeq},current=Markets.active(now),quotes={5:{},15:{}};
+  // All five scopes see the same tick, quote snapshot and wall time. Common
+  // EMA/MACD/RSI and learning features are calculated just once per tick.
+  for(const slot of current)quotes[slot.h][slot.market]=quoteFor(slot,now);
+  baseForecasts=Model.predictPair(state,recent,price,Object.fromEntries(H.map(h=>[h,extras(h,now,current)])));
+  const prepared=Learn.prepare(recent,price);
   for(const h of H){
     const base=baseForecasts[h],r=Model.roundContext(state,h,confirmed,now,venue);
     let f=base;
     if(base&&r.venue===venue&&Number.isFinite(r.price)&&r.price>0){
       const sample={kind:'spot',scope:'Spot|'+h,h,time:r.start,target:r.target,entry:r.price,venue};
-      const evaluation=Learn.evaluate(learning,sample.scope,base,recent,price,learningContext(h,r.price,r.start,r.target,now));
+      const evaluation=Learn.evaluatePrepared(learning,sample.scope,base,prepared,learningContext(h,r.price,r.start,r.target,now,quotes));
       if(evaluation){f=evaluation.forecast;learned=Learn.capture(learning,sample,obs,evaluation)||learned;}
     }
     if(f)forecasts[h]=f;else delete forecasts[h];
     changed=Model.observeRound(state,h,tracker,f,obs)||changed;
   }
   if(learned)saveLearning();
-  if(changed){save();dirty=true;}updateMarketPredictions(recent);
+  if(changed){save();dirty=true;liveStructureDirty=true;}updateMarketPredictions(prepared,now,current,quotes);
+  forecastProcessing=performance.now()-started;
 }
 
 function trade(p,t,v,id){
@@ -239,8 +251,9 @@ function trade(p,t,v,id){
   const c=candles.at(-1);
   if(!c||c.time<minute)candles.push({time:minute,open:p,high:p,low:p,close:p});
   else if(c.time===minute){c.high=Math.max(c.high,p);c.low=Math.min(c.low,p);c.close=p;}
-  candles=candles.slice(-300);dirty=true;marketError='';
-  if(now-lastTick>=200){processRounds(now);recalc();lastTick=now;}
+  if(candles.length>300)candles=candles.slice(-300);dirty=true;marketError='';
+  if(now-lastRoundMaintenance>=200||Model.roundStart(now,5)!==maintenanceBoundary)processRounds(now);
+  recalc();
   processing=performance.now()-started;
 }
 async function json(url){const c=new AbortController(),timer=setTimeout(()=>c.abort(),8000);try{const r=await fetch(url,{signal:c.signal,cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);return await r.json();}finally{clearTimeout(timer);}}
@@ -340,9 +353,47 @@ function renderContinuous(now){
     return '<div class="learning-scope"><h3>'+esc(market)+' '+h+'m</h3><small class="'+(r.enabled?'up':'muted')+'">'+(r.enabled?'Validated blend · '+Math.round(r.blend*100)+'% challenger':'Shadow learning · original model active')+'</small><div class="row"><span>Resolved directional rounds</span><b>'+r.rounds+'</b></div><div class="row"><span>Learned / pending checkpoints</span><b>'+r.checkpoints+' / '+r.pendingPoints+'</b></div><div class="row"><span>Recent compared rounds</span><b>'+r.n+' ('+r.up+' up / '+r.down+' down)</b></div><div class="row"><span>Original lean / challenger hit</span><b>'+pct(r.baselineHit)+' / '+pct(r.challengerHit)+'</b></div><div class="row"><span>Actual live lean hit</span><b>'+pct(r.deployedHit)+'</b></div><div class="row"><span>Original / challenger score error</span><b>'+loss(r.baselineLoss)+' / '+loss(r.challengerLoss)+'</b></div><small>Neutral '+r.neutral+' · expired '+r.expired+' · invalidated '+r.invalidated+'</small><small>Strongest learned adjustments: '+(features||'Awaiting results')+'</small><small>Observed regimes: '+(patterns||'Awaiting results')+'</small></div>';
   }).join('');
 }
+const marketField=s=>s.market+s.h;
+function liveText(id,value,className){
+  const el=$(id);if(!el)return;
+  if(el.textContent!==value)el.textContent=value;
+  if(className!==undefined&&el.className!==className)el.className=className;
+}
+function relationText(diff){return diff===null?'—':(diff>0?'+':diff<0?'−':'')+money(Math.abs(diff))+' '+(diff>0?'above':diff<0?'below':'at target');}
+function marketReading(s,r,p,now){
+  const ref=r||p&&{...s,entry:p.entry},f=ref&&fresh(now)?(marketForecasts[s.id]||Markets.adjusted(baseForecasts[s.h],ref,price,now)):null;
+  return {ref,f,gap:ref&&fresh(now)?price-ref.entry:null};
+}
+function updateFastReadings(now){
+  status('price',money(price));status('age',eventTime?Math.max(0,(now-eventTime)/1000).toFixed(1)+'s':'—');
+  status('processing','Local tick processing: '+(processing===null?'—':processing.toFixed(3)+' ms'));
+  status('predictionProcessing','Full prediction calculation: '+(forecastProcessing===null?'—':forecastProcessing.toFixed(3)+' ms')+' · 50 ms display target');
+  for(const h of H){
+    const r=Model.roundContext(state,h,confirmed,now,venue),same=r.venue===venue,f=fresh(now)&&same?forecasts[h]:null;
+    const diff=fresh(now)&&same&&Number.isFinite(r.price)?price-r.price:null;
+    liveText('liveSpotModel'+h,f?signal(f.direction)+' · '+f.agreement+'%':'—',cls(f?.direction));
+    liveText('liveSpotGap'+h,relationText(diff),cls(diff===null?null:Math.sign(diff)));
+  }
+  for(const s of Markets.active(now)){
+    const r=marketState.rounds[s.id],p=provisionalTargets.get(s.id),{f,gap}=marketReading(s,r,p,now),key=marketField(s);
+    liveText('liveMarketSignal'+key,f?dirName(f.direction):'WAITING','signal '+cls(f?.direction));
+    liveText('liveMarketAgreement'+key,'Spot-based model outlook'+(f?' · '+f.agreement+'% agreement':'')+'; not the official benchmark reading');
+    liveText('liveMarketSpot'+key,money(fresh(now)?price:null));
+    liveText('liveMarketGap'+key,gap===null?'—':(gap>=0?'+':'−')+money(Math.abs(gap)),cls(gap===null?0:Math.sign(gap)));
+  }
+}
+function renderFast(){
+  const now=Date.now(),key=H.map(h=>Model.roundStart(now,h)).join('|');
+  // A new round, lock, flip, verified target or freshness transition requires
+  // immediate structural redraw. Between those events update only text/classes.
+  if(quoteDirty)recalc();
+  if(liveStructureDirty||key!==lastUI||fresh(now)!==lastFresh||alertFresh(now)!==lastLiveAlertFresh){render();return;}
+  updateFastReadings(now);
+}
 function render(){
-  const isFresh=fresh();if(lastFresh!==isFresh){lastFresh=isFresh;dirty=true;}
+  const isFresh=fresh();if(lastFresh!==isFresh){lastFresh=isFresh;dirty=true;}lastLiveAlertFresh=alertFresh();
   status('clock',fmt(Date.now()));status('price',money(price));status('age',eventTime?Math.max(0,(Date.now()-eventTime)/1000).toFixed(1)+'s':'—');status('latency',eventTime?'Exchange → browser: ~'+(receivedAt-eventTime)+' ms (clock-dependent)':'Exchange → browser: —');status('processing','Local tick processing: '+(processing===null?'—':processing.toFixed(3)+' ms'));
+  status('predictionProcessing','Full prediction calculation: '+(forecastProcessing===null?'—':forecastProcessing.toFixed(3)+' ms')+' · 50 ms display target');
   status('connection',fresh()?venue+' • '+(venue==='Coinbase'&&ws?.readyState===1?'WebSocket + REST':'REST fallback')+(marketError?' • '+marketError:''):marketError||'Waiting for fresh BTC data');
   const now=Date.now();sampleExtras(now);processRounds(now);recalc();renderContinuous(now);
   const boundaryKey=H.map(h=>Model.roundStart(now,h)).join('|');if(lastUI!==boundaryKey){lastUI=boundaryKey;dirty=true;}
@@ -353,12 +404,12 @@ function render(){
   const marketClass=s=>s.market==='Kalshi'?'kalshi':String(s.h);
   $('targetLegend').innerHTML=official.map(({spec:s,record:r,correction:c,provisional:p})=>'<div class="target-chip"><span class="target-swatch target-'+marketClass(s)+'"></span><div><small>'+esc(Markets.label(s))+' price to beat</small><b>'+money(Number.isFinite(c)?c:r?.entry??p?.entry)+'</b><small>'+esc(Number.isFinite(c)?'Chart correction · official '+money(r?.entry):r?(r.manual?'User-entered · unverified':(r.source||'Provider')+' target'):p?'Same-boundary close · provisional':marketStatus[s.id]||'Waiting for official target')+'</small></div></div>').join('');
   $('marketForecast').innerHTML=official.map(({spec:s,record:r,provisional:p,quote:q,benchmark:b})=>{
-    const sec=Math.max(0,Math.ceil((s.target-now)/1000)),ref=r||p&&{...s,entry:p.entry},f=ref&&fresh()?(marketForecasts[s.id]||Markets.adjusted(baseForecasts[s.h],ref,price,now)):null,l=r?.lock,flip=r?.flips?.at(-1),gap=ref&&fresh()?price-ref.entry:null;
+    const sec=Math.max(0,Math.ceil((s.target-now)/1000)),{ref,f,gap}=marketReading(s,r,p,now),l=r?.lock,flip=r?.flips?.at(-1),field=marketField(s);
     const cents=x=>Number.isFinite(x)?(x*100).toFixed(1).replace(/\.0$/,'')+'¢':'—';
     const quoteHTML='<div class="quote-pair"><div><small>UP '+(q?.kind==='book'?'mid':'quote')+'</small><b class="up">'+cents(q?.up)+'</b>'+(q?.kind==='book'?'<small>Bid '+cents(q.upBid)+' · Ask '+cents(q.upAsk)+'</small>':'')+'</div><div><small>DOWN '+(q?.kind==='book'?'mid':'quote')+'</small><b class="down">'+cents(q?.down)+'</b>'+(q?.kind==='book'?'<small>Bid '+cents(q.downBid)+' · Ask '+cents(q.downAsk)+'</small>':'')+'</div></div><small>'+esc(q?q.source+' · '+Math.max(0,Math.floor((now-q.at)/1000))+'s old':'Contract quote unavailable — retrying')+'</small>';
     const benchmark=b&&now-b.at<15000?b.price:null;
     const link=r?.link||(s.slug?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m');
-    return '<section class="panel round-panel"><div class="sectiontop"><h2>'+esc(Markets.label(s))+' prediction</h2><span class="target-swatch target-'+marketClass(s)+'"></span></div><small>'+fmt(s.time)+' → '+fmt(s.target)+'</small><div class="target-price">'+money(ref?.entry)+'</div><small>'+esc(r?(r.manual?'User-entered price · unverified':'Official price to beat · '+(r.source||s.market)):p?'Provisional same-boundary close — not verified':marketStatus[s.id]||'Waiting for provider target')+'</small>'+quoteHTML+'<div class="row"><span>Live BTC spot · '+esc(venue)+'</span><span>'+money(fresh()?price:null)+'</span></div>'+(benchmark!==null?'<div class="row"><span>Provider benchmark</span><span>'+money(benchmark)+'</span></div>':'')+'<div class="row"><span>Contract closes</span><span>'+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'</span></div><div class="signal '+cls(f?.direction)+'">'+(f?dirName(f.direction):'WAITING')+'</div><small>Spot-based model outlook'+(f?' · '+f.agreement+'% agreement':'')+'; not the official benchmark reading</small><div class="row"><span>Spot vs '+(r&&!r.manual?'official target':'unverified reference')+' (proxy)</span><span class="'+cls(gap===null?0:Math.sign(gap))+'">'+(gap===null?'—':(gap>=0?'+':'−')+money(Math.abs(gap)))+'</span></div><div class="row"><span>Recorded prediction</span><span>'+ (r?.prediction?dirName(r.prediction.direction)+' · '+fmt(r.prediction.at):'—')+'</span></div><div class="lock-banner '+(l?'is-locked '+cls(l.direction):'lock-watch')+'"><b>'+(l?'HIGH AGREEMENT LOCK · '+dirName(l.direction):'WATCHING FOR LOCK')+'</b><small>'+(l?fmt(l.at)+' · '+l.agreement+'% model agreement':'Requires verified target and sustained spot-based model agreement')+'</small>'+(!alertFresh()||r?.venue&&r.venue!==venue?'<small>Live signals paused — waiting for fresh same-venue trades.</small>':'')+'</div>'+(flip?'<div class="flip-alert"><b>FLIP ALERT · '+dirName(flip.from)+' → '+dirName(flip.to)+'</b><small>'+fmt(flip.at)+' · '+r.flipCount+' this round</small>'+(l&&r.lastDirection===-l.direction?'<strong>Live direction opposes recorded lock.</strong>':'')+'</div>':'')+'<a href="'+esc(link)+'" target="_blank" rel="noopener">View market</a></section>';
+    return '<section class="panel round-panel"><div class="sectiontop"><h2>'+esc(Markets.label(s))+' prediction</h2><span class="target-swatch target-'+marketClass(s)+'"></span></div><small>'+fmt(s.time)+' → '+fmt(s.target)+'</small><div class="target-price">'+money(ref?.entry)+'</div><small>'+esc(r?(r.manual?'User-entered price · unverified':'Official price to beat · '+(r.source||s.market)):p?'Provisional same-boundary close — not verified':marketStatus[s.id]||'Waiting for provider target')+'</small>'+quoteHTML+'<div class="row"><span>Live BTC spot · '+esc(venue)+'</span><span id="liveMarketSpot'+field+'">'+money(fresh()?price:null)+'</span></div>'+(benchmark!==null?'<div class="row"><span>Provider benchmark</span><span>'+money(benchmark)+'</span></div>':'')+'<div class="row"><span>Contract closes</span><span>'+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'</span></div><div id="liveMarketSignal'+field+'" class="signal '+cls(f?.direction)+'">'+(f?dirName(f.direction):'WAITING')+'</div><small id="liveMarketAgreement'+field+'">Spot-based model outlook'+(f?' · '+f.agreement+'% agreement':'')+'; not the official benchmark reading</small><div class="row"><span>Spot vs '+(r&&!r.manual?'official target':'unverified reference')+' (proxy)</span><span id="liveMarketGap'+field+'" class="'+cls(gap===null?0:Math.sign(gap))+'">'+(gap===null?'—':(gap>=0?'+':'−')+money(Math.abs(gap)))+'</span></div><div class="row"><span>Recorded prediction</span><span>'+ (r?.prediction?dirName(r.prediction.direction)+' · '+fmt(r.prediction.at):'—')+'</span></div><div class="lock-banner '+(l?'is-locked '+cls(l.direction):'lock-watch')+'"><b>'+(l?'HIGH AGREEMENT LOCK · '+dirName(l.direction):'WATCHING FOR LOCK')+'</b><small>'+(l?fmt(l.at)+' · '+l.agreement+'% model agreement':'Requires verified target and sustained spot-based model agreement')+'</small>'+(!alertFresh()||r?.venue&&r.venue!==venue?'<small>Live signals paused — waiting for fresh same-venue trades.</small>':'')+'</div>'+(flip?'<div class="flip-alert"><b>FLIP ALERT · '+dirName(flip.from)+' → '+dirName(flip.to)+'</b><small>'+fmt(flip.at)+' · '+r.flipCount+' this round</small>'+(l&&r.lastDirection===-l.direction?'<strong>Live direction opposes recorded lock.</strong>':'')+'</div>':'')+'<a href="'+esc(link)+'" target="_blank" rel="noopener">View market</a></section>';
   }).join('');
   syncManualTarget(now);
   const officialStats=Markets.markets.map(([m,h])=>{const s=marketState.stats[Markets.key(m,h)];return '<div class="metric"><small>'+esc(m)+' '+h+'m official results</small><b>'+s.prediction.correct+' / '+s.prediction.incorrect+'</b><small>Correct / incorrect predictions</small><div class="row"><span>Locks correct / incorrect</span><span>'+s.lock.correct+' / '+s.lock.incorrect+'</span></div><small>'+(s.prediction.expired+s.lock.expired)+' unavailable outcomes · '+(s.prediction.invalidated+s.lock.invalidated)+' invalidated by provider revision</small></div>';}).join('');
@@ -376,8 +427,8 @@ function render(){
     const lockWarning=lock&&m.lastDirection===-lock.direction?' <strong>Live direction opposes the lock.</strong> The recorded lock remains unchanged.':'';
     const staleWarning=!same||!alertFresh()?' <small>Live alerts paused — waiting for fresh same-venue data.</small>':'';
     const flipHTML=flip?'<div class="flip-alert"><b>FLIP ALERT · '+dirName(flip.from)+' → '+dirName(flip.to)+'</b><small>'+fmt(flip.at)+' · '+money(flip.price)+' · '+flip.agreement+'% agreement · '+m.flipCount+' this round</small>'+lockWarning+'</div>':'<div class="flip-idle"><small>No confirmed flip this round.</small></div>';
-    const relation=diff===null?'—':(diff>0?'+':diff<0?'−':'')+money(Math.abs(diff))+' '+(diff>0?'above':diff<0?'below':'at target');
-    return '<section class="panel round-panel"><div class="sectiontop"><h2>'+h+'-minute spot research</h2><span class="target-swatch target-'+h+'"></span></div><div class="muted">'+esc(roundLabel(r))+'</div><div class="target-price">'+money(r.price)+'</div><small>Spot reference · '+esc(r.venue)+'</small><div class="lock-banner '+(lock?'is-locked '+cls(lock.direction):'lock-watch')+'"><b>'+lockLabel+'</b><small>'+esc(lockDetail)+'</small>'+staleWarning+'</div>'+flipHTML+'<small>Opening forecast</small><div class="signal '+cls(direction)+'">'+lean+'</div><small>'+esc(why)+'</small><div class="row"><span>Current vs. target</span><span class="'+cls(diff===null?null:Math.sign(diff))+'">'+relation+'</span></div><div class="row"><span>Round ends / countdown</span><span>'+fmt(r.target)+' · '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'</span></div><div class="row"><span>Opening model signal</span><span class="'+cls(p?.signalDirection)+'">'+(p?signal(p.signalDirection):'—')+'</span></div><small>Opening indicator agreement: '+(p?p.agreement+'%':'—')+' (not win probability)</small><div class="bar"><i style="width:'+(p?.agreement||0)+'%"></i></div><div class="row"><span>Live model reading</span><span class="'+cls(f?.direction)+'">'+(f?signal(f.direction)+' · '+f.agreement+'%':'—')+'</span></div><div class="row"><span>Last fixed-round result</span><span class="'+resultCls(last?.result)+'">'+(last?last.result+' · '+money(last.exit):'—')+'</span></div></section>';
+    const relation=relationText(diff);
+    return '<section class="panel round-panel"><div class="sectiontop"><h2>'+h+'-minute spot research</h2><span class="target-swatch target-'+h+'"></span></div><div class="muted">'+esc(roundLabel(r))+'</div><div class="target-price">'+money(r.price)+'</div><small>Spot reference · '+esc(r.venue)+'</small><div class="lock-banner '+(lock?'is-locked '+cls(lock.direction):'lock-watch')+'"><b>'+lockLabel+'</b><small>'+esc(lockDetail)+'</small>'+staleWarning+'</div>'+flipHTML+'<small>Opening forecast</small><div class="signal '+cls(direction)+'">'+lean+'</div><small>'+esc(why)+'</small><div class="row"><span>Current vs. target</span><span id="liveSpotGap'+h+'" class="'+cls(diff===null?null:Math.sign(diff))+'">'+relation+'</span></div><div class="row"><span>Round ends / countdown</span><span>'+fmt(r.target)+' · '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'</span></div><div class="row"><span>Opening model signal</span><span class="'+cls(p?.signalDirection)+'">'+(p?signal(p.signalDirection):'—')+'</span></div><small>Opening indicator agreement: '+(p?p.agreement+'%':'—')+' (not win probability)</small><div class="bar"><i style="width:'+(p?.agreement||0)+'%"></i></div><div class="row"><span>Live model reading</span><span id="liveSpotModel'+h+'" class="'+cls(f?.direction)+'">'+(f?signal(f.direction)+' · '+f.agreement+'%':'—')+'</span></div><div class="row"><span>Last fixed-round result</span><span class="'+resultCls(last?.result)+'">'+(last?last.result+' · '+money(last.exit):'—')+'</span></div></section>';
   }).join('');
   const announcements=[];
   for(const r of rounds){
@@ -407,6 +458,7 @@ function render(){
   $('weights').innerHTML=H.map(h=>'<div><h3>'+h+'m model</h3>'+Model.keys.map(k=>{const m=state.models[h],o=m.observations[k];return '<div class="row"><span>'+k.toUpperCase()+'</span><span>'+m.weights[k].toFixed(2)+'× · '+o.right+'/'+(o.right+o.wrong)+' aligned</span></div>';}).join('')+'</div>').join('');
   $('patterns').innerHTML=H.map(h=>{const groups=Object.entries(state.models[h].patterns).sort((a,b)=>(b[1].up+b[1].down)-(a[1].up+a[1].down)).slice(0,5);return '<h3>'+h+'m</h3>'+(groups.length?groups.map(([k,p])=>'<div class="row"><span>'+esc(k)+'</span><span>'+p.correct+' correct / '+p.incorrect+' incorrect / '+p.neutral+' neutral'+(p.up+p.down<20?' · small sample':'')+'</span></div>').join(''):'<p class="muted">Awaiting resolved forecasts.</p>');}).join('')+'<p class="muted">EMA / RSI / MACD / momentum / Kalshi / Polymarket / SPY; ? means unavailable.</p>';
   $('history').innerHTML=[...state.pending].reverse().concat(state.history).slice(0,80).map(p=>'<tr><td>'+fmt(p.time)+' → '+fmt(p.target)+'<br>'+p.h+'m · '+esc(p.venue)+(p.mode==='rolling'?' · legacy rolling':'')+'</td><td>'+(p.direction===1?'UP':p.direction===-1?'DOWN':'HOLD')+'</td><td>'+money(p.entry)+'<br>'+money(p.exit)+'</td><td class="'+resultCls(p.result)+'">'+esc(p.result)+'</td><td>'+esc(Object.entries(p.contributions||{}).map(([k,v])=>k+': '+v).join(', ')||'—')+'</td></tr>').join('')||'<tr><td colspan="5">No predictions recorded yet.</td></tr>';
+  liveStructureDirty=false;
 }
 function selectedManualSlot(now=Date.now()){
   const value=$('marketSelect').value||'Polymarket|5';
@@ -488,4 +540,4 @@ function scheduleBoundaryRefresh(){
   setTimeout(()=>{refresh(true);refreshMarketTargets(true);dirty=true;render();scheduleBoundaryRefresh();},Math.max(1,next-now+150));
 }
 scheduleBoundaryRefresh();
-setInterval(()=>{connectBTC();refresh();recoverOtherVenue();},5000);setInterval(()=>refreshMarketTargets(),1000);setInterval(()=>refreshMarketBooks(),1000);setInterval(render,500);setInterval(draw,50);
+setInterval(()=>{connectBTC();refresh();recoverOtherVenue();},5000);setInterval(()=>refreshMarketTargets(),1000);setInterval(()=>refreshMarketBooks(),1000);setInterval(render,500);setInterval(renderFast,50);setInterval(draw,50);

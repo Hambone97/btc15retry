@@ -107,3 +107,37 @@ would be a separate deployment. The upgrade does not increase external exchange
 feed speed or fabricate unavailable provider data. It does not place trades.
 
 Run all regression and learning tests with `npm test`.
+
+## Version 13 — lower-latency predictions
+
+- Each accepted, non-duplicate BTC trade now triggers both spot models and all
+  applicable market models immediately, rather than waiting for the previous
+  200 ms trade-calculation throttle. Round maintenance retains its 200 ms
+  cadence and also runs immediately at a new boundary; confirmed history
+  updates still resolve and create rounds directly.
+- Shared EMA/RSI/MACD history and the common 29-input learning preparation are
+  computed once per tick and reused across the relevant scopes. Each horizon
+  still computes its original momentum, exact price-to-beat gap, order-book
+  inputs, weights and shadow-validation score separately. The v12 reference
+  regression covers 240 deterministic scenarios (1,200 scope evaluations),
+  including active and shadow challengers; numerical outputs matched.
+- The displayed BTC spot, current-vs-target gap and directional predictions
+  use a lightweight 50 ms render target. History, statistics, and other
+  detailed sections retain the 500 ms render cadence; the candlestick chart
+  retains its 50 ms target. New targets, new windows, flips, locks and freshness
+  transitions trigger structural refreshes promptly. Fresh book updates are
+  incorporated by the next tick or the 50 ms refresh when no BTC tick arrives.
+- The same 60-candle requirement, original learning/storage keys, exact
+  settlement rules, 11 learning checkpoints, 80% lock agreement, three core
+  indicator votes, three distinct trades and two seconds of sustained
+  confirmation remain. The faster pipeline observes more real trades and
+  can capture short reversals and earlier checkpoints; it does not fabricate
+  additional trades or backdate predictions. Opening calls remain fixed.
+
+The dashboard reports local computation timing. A local Node benchmark of
+the complete two-horizon/five-scope numerical calculation was approximately
+1.65x faster (median 0.126 ms to 0.076 ms per evaluation). These are
+machine-specific benchmark results, not exchange latency or a guarantee of
+performance on a phone. Actual data delivery and browser timers vary, and
+faster readings do not establish live accuracy; remain guided by verified
+forward outcome statistics.

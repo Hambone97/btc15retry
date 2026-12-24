@@ -44,8 +44,8 @@
     }
     out.captured=count(raw.captured);out.skipped=count(raw.skipped);return out;
   }
-  function vector(candles,price,base,context={}){
-    if(!positive(price)||!finite(base?.score)||!Array.isArray(candles)||candles.length<60)return null;
+  function prepare(candles,price){
+    if(!positive(price)||!Array.isArray(candles)||candles.length<60)return null;
     const c=candles.slice(-60),v=c.map(x=>x.close);
     if(v.some(x=>!positive(x))||c.some((x,i)=>!finite(x.time)||(i&&x.time-c[i-1].time!==M)))return null;
     v[v.length-1]=price;
@@ -56,44 +56,52 @@
     const volShift=Math.tanh(Math.log((recent+price*.000001)/(older+price*.000001)));
     const ret=n=>Math.tanh((price-v.at(-1-n))/(move*Math.sqrt(n)));
     const efficiency=clip((price-v.at(-16))/Math.max(move,absMoves.slice(-15).reduce((a,b)=>a+b,0)),-1,1);
-    const f=base.features||{},last=c.at(-1),high=positive(last.high)?Math.max(last.high,price):price,low=positive(last.low)?Math.min(last.low,price):price,open=positive(last.open)?last.open:price;
+    const last=c.at(-1),high=positive(last.high)?Math.max(last.high,price):price,low=positive(last.low)?Math.min(last.low,price):price,open=positive(last.open)?last.open:price;
     const range=Math.max(high-low,move*.2);
     const closes=v.slice(-16,-1),rollingHigh=Math.max(...closes),rollingLow=Math.min(...closes);
     const rangePos=2*(price-rollingLow)/Math.max(move,rollingHigh-rollingLow)-1;
     const closed=c.slice(0,-1).filter(x=>positive(x.volume)).slice(-21),volumes=closed.map(x=>x.volume),volumeKnown=volumes.length>=10;
     const vol=volumeKnown?Math.tanh(Math.log(volumes.at(-1)/Math.max(.000001,mean(volumes.slice(0,-1))))):0;
+    return {price,time:c.at(-1).time,move,returns:[ret(1),ret(3),ret(5),ret(15),ret(30)],efficiency,volShift,rangePosition:Math.tanh(rangePos),
+      body:clip((price-open)/range,-1,1),wickBalance:clip(((Math.min(open,price)-low)-(high-Math.max(open,price)))/range,-1,1),
+      breakout:Math.tanh(price>rollingHigh?(price-rollingHigh)/move:price<rollingLow?(price-rollingLow)/move:0),vol,volumeKnown};
+  }
+  function vectorPrepared(prepared,base,context={}){
+    if(!prepared||!finite(base?.score))return null;
+    const {price,move,returns,efficiency,volShift,rangePosition,body,wickBalance,breakout,vol,volumeKnown}=prepared,f=base.features||{};
     const remaining=finite(context.remaining)?Math.max(0,context.remaining):null,span=finite(context.span)&&context.span>0?context.span:1;
     const phase=remaining===null?1:clip(remaining/span,0,1);
     const gap=positive(context.entry)?Math.tanh((price-context.entry)/(move*Math.sqrt(Math.max(1,(remaining??M)/M)))):0;
     const quote=q=>q?.kind==='book'&&finite(q.up)&&q.up>=0&&q.up<=1&&finite(q.upBid)&&finite(q.upAsk)&&q.upAsk>=q.upBid&&q.upAsk-q.upBid<=.25?[2*q.up-1,clip((q.upAsk-q.upBid)/.25,0,1),1]:[0,0,0];
     const [pq,ps,pp]=quote(context.polymarket),[kq,ks,kp]=quote(context.kalshi);
-    const time=finite(context.now)?context.now:c.at(-1).time;
+    const time=finite(context.now)?context.now:prepared.time;
     const angle=((time%(24*60*M))/(24*60*M))*Math.PI*2;
     const x=[1,base.score,finite(context.otherScore)?context.otherScore:0,Math.tanh(((f.e9??price)-(f.e21??price))/(move*4)),clip(((f.rsi??50)-50)/50,-1,1),Math.tanh((f.hist??0)/move),
-      ret(1),ret(3),ret(5),ret(15),ret(30),efficiency,volShift,Math.tanh(rangePos),
-      clip((price-open)/range,-1,1),clip(((Math.min(open,price)-low)-(high-Math.max(open,price)))/range,-1,1),
-      Math.tanh(price>rollingHigh?(price-rollingHigh)/move:price<rollingLow?(price-rollingLow)/move:0),vol,volumeKnown?1:0,
+      ...returns,efficiency,volShift,rangePosition,body,wickBalance,breakout,vol,volumeKnown?1:0,
       gap,2*phase-1,pq,ps,pp,kq,ks,kp,Math.sin(angle),Math.cos(angle)];
     return {x:x.map(v=>quant(clip(finite(v)?v:0,-1,1))),regime:(Math.abs(efficiency)>.55?'trend':'range')+'-'+(volShift>.25?'high':'normal')+'/'+(phase>2/3?'early':phase>1/3?'mid':'late')};
   }
+  function vector(candles,price,base,context={}){return vectorPrepared(prepare(candles,price),base,context);}
   function summarize(m){
-    const r=m.recent,n=r.length,avg=k=>n?r.reduce((a,x)=>a+x[k],0)/n:null;
-    const up=r.filter(x=>x.actual===1).length,down=n-up;
-    const b=avg('baselineLoss'),c=avg('challengerLoss'),bh=avg('baselineHit'),ch=avg('challengerHit');
+    const r=m.recent,n=r.length;
+    let up=0,bSum=0,cSum=0,dSum=0,bHit=0,cHit=0,dHit=0;
+    for(const x of r){if(x.actual===1)up++;bSum+=x.baselineLoss;cSum+=x.challengerLoss;dSum+=x.deployedLoss;bHit+=x.baselineHit;cHit+=x.challengerHit;dHit+=x.deployedHit;}
+    const down=n-up,avg=sum=>n?sum/n:null,b=avg(bSum),c=avg(cSum),bh=avg(bHit),ch=avg(cHit);
     // Compare genuine, pre-outcome shadow forecasts by completed round. A
     // challenger may influence predictions only after sufficient two-sided
     // evidence and a better probability-error score without lower hit rate.
     const enabled=n>=30&&up>=8&&down>=8&&c<=b-.005&&ch>=bh-.000001;
-    return {n,up,down,baselineLoss:b,challengerLoss:c,deployedLoss:avg('deployedLoss'),baselineHit:bh,challengerHit:ch,deployedHit:avg('deployedHit'),enabled,blend:enabled?Math.min(.3,.15+(n-30)*.0025):0};
+    return {n,up,down,baselineLoss:b,challengerLoss:c,deployedLoss:avg(dSum),baselineHit:bh,challengerHit:ch,deployedHit:avg(dHit),enabled,blend:enabled?Math.min(.3,.15+(n-30)*.0025):0};
   }
-  function evaluate(state,scope,base,candles,price,context={}){
-    const m=state.models[scope],vec=vector(candles,price,base,context);if(!m||!vec)return null;
+  function evaluatePrepared(state,scope,base,prepared,context={}){
+    const m=state.models[scope],vec=vectorPrepared(prepared,base,context);if(!m||!vec)return null;
     const b=baselineProbability(base.score),correction=m.weights.reduce((a,w,i)=>a+w*vec.x[i],0);
     const c=clip(sigmoid(logit(b)+clip(correction,-3,3)),.02,.98),gate=summarize(m),d=(1-gate.blend)*b+gate.blend*c;
     // Baseline score is exactly retained when the model is still in shadow.
     const score=gate.enabled?clip((d-.5)/.45,-1,1):base.score;
     return {x:vec.x,regime:vec.regime,b,c,d,enabled:gate.enabled,blend:gate.blend,forecast:gate.enabled?{...base,score,agreement:Math.round(Math.abs(score)*100),direction:score>=.22?1:score<=-.22?-1:0,adaptive:'validated blend'}:{...base,adaptive:'shadow learning'}};
   }
+  function evaluate(state,scope,base,candles,price,context={}){return evaluatePrepared(state,scope,base,prepare(candles,price),context);}
   function capture(state,s,obs,evaluation){
     if(!validSpec(s)||!evaluation||!obs||!finite(obs.now)||!finite(obs.eventTime)||!finite(obs.receivedAt)||obs.now-obs.eventTime>5000||obs.eventTime>obs.now+1000||obs.now-obs.receivedAt>5000||obs.receivedAt>obs.now||obs.eventTime<s.time||obs.receivedAt<s.time||obs.now<s.time||obs.now>=s.target-MIN_LEFT||obs.eventTime>=s.target-MIN_LEFT||obs.receivedAt>=s.target-MIN_LEFT)return false;
     const span=s.target-s.time-MIN_LEFT,bucket=Math.floor((obs.now-s.time)*BUCKETS/span);
@@ -161,5 +169,5 @@
     const patterns=Object.entries(m.regimes).map(([name,r])=>({name,n:r.up+r.down,hit:r.correct/Math.max(.00001,r.correct+r.incorrect)})).sort((a,b)=>b.n-a.n).slice(0,3);
     return {...s,rounds:m.rounds,checkpoints:m.checkpoints,neutral:m.neutralRounds,expired:m.expiredRounds,invalidated:m.invalidatedRounds,pending:groups.length,pendingPoints:groups.reduce((a,g)=>a+g.points.length,0),features,patterns,lastUpdate:m.lastUpdate};
   }
-  return {M,BUCKETS,SCOPES,FEATURES,init,restore,vector,evaluate,capture,resolveSpot,resolveMarkets,invalidateChangedMarket,expire,report,horizon,baselineProbability};
+  return {M,BUCKETS,SCOPES,FEATURES,init,restore,prepare,vector,vectorPrepared,evaluate,evaluatePrepared,capture,resolveSpot,resolveMarkets,invalidateChangedMarket,expire,report,horizon,baselineProbability};
 });

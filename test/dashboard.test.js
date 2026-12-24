@@ -68,6 +68,27 @@ test('dashboard renders both target guides and independent rounds using mocked e
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,506.00'));
   assert.equal(run(s,"marketState.rounds[Markets.active(Date.now())[0].id].entry"),92503);
   ids.get('manualClear').onclick();assert.ok(ids.get('targetLegend').innerHTML.includes('$92,503.00'));
+  // Distinct trades only 10 ms apart must reach both models and all active
+  // verified contract scopes immediately, without a full render or 200 ms wait.
+  for(const id of ['liveSpotModel5','liveSpotModel15','liveSpotGap5','liveMarketSignalPolymarket5','liveMarketAgreementPolymarket5','liveMarketSpotPolymarket5','liveMarketGapPolymarket5'])ids.set(id,{textContent:'',className:''});
+  const beforeEMA=run(s,'forecasts[5].features.e9');
+  now+=10;run(s,"trade(92520,Date.now(),'Coinbase',70001)");
+  assert.notEqual(run(s,'forecasts[5].features.e9'),beforeEMA);
+  const firstEMA=run(s,'forecasts[5].features.e9'),firstMarket=run(s,'marketForecasts[Markets.active(Date.now())[0].id].score');
+  now+=10;run(s,"trade(92540,Date.now(),'Coinbase',70002)");
+  assert.notEqual(run(s,'forecasts[5].features.e9'),firstEMA);
+  assert.notEqual(run(s,'marketForecasts[Markets.active(Date.now())[0].id].score'),firstMarket);
+  assert.equal(run(s,'tracker[5].seq'),run(s,'tickSeq'));
+  assert.equal(run(s,'tracker[15].seq'),run(s,'tickSeq'));
+  assert.equal(run(s,"Markets.active(Date.now()).every(x=>marketTrackers[x.id][x.h].seq===tickSeq)"),true);
+  assert.equal(run(s,'Object.values(state.monitors).some(m=>m.lock)'),false);
+  assert.equal(run(s,'Object.values(marketState.rounds).some(m=>m.lock)'),false);
+  const countBeforePaint=run(s,'learning.captured'),tickBeforePaint=run(s,'tickSeq');
+  run(s,'renderFast();renderFast()');
+  assert.equal(ids.get('price').textContent,'$92,540.00');
+  assert.equal(ids.get('liveSpotModel5').textContent,run(s,"signal(forecasts[5].direction)+' · '+forecasts[5].agreement+'%'"));
+  assert.equal(ids.get('liveMarketSpotPolymarket5').textContent,'$92,540.00');
+  assert.equal(run(s,'learning.captured'),countBeforePaint);assert.equal(run(s,'tickSeq'),tickBeforePaint);
   // Drive actual app trade processing and model indicators, not prefilled UI.
   for(let i=2;i<=4;i++){now=base+i*1000;run(s,"trade(92600,Date.now(),'Coinbase',"+(100+i)+");render()");}
   assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,2);assert.equal((ids.get('marketForecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,3);
@@ -95,5 +116,5 @@ test('dashboard renders both target guides and independent rounds using mocked e
   s=load();await new Promise(setImmediate);run(s,'render();draw()');
   assert.equal(run(s,'state.pending.length'),2);
   assert.ok(ids.get('targetLegend').innerHTML.includes('$92,603.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
-  now+=31000;run(s,'render();draw()');assert.ok(ids.get('marketForecast').innerHTML.includes('Contract quote unavailable — retrying'));assert.ok(ids.get('chartStatus').textContent.includes('stale'));
+  now+=31000;run(s,'renderFast();draw()');assert.ok(ids.get('marketForecast').innerHTML.includes('Contract quote unavailable — retrying'));assert.ok(ids.get('chartStatus').textContent.includes('stale'));
 });

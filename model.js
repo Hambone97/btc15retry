@@ -10,24 +10,37 @@
   const emptyStats=()=>({correct:0,incorrect:0,neutral:0,expired:0});
   const init=()=>({version:7,monitors:{},signalHistory:[],lockStats:Object.fromEntries(H.map(h=>[h,emptyStats()])),models:Object.fromEntries(H.map(h=>[h,{weights:Object.fromEntries(keys.map(k=>[k,k==='rsi'?.7:1])),observations:Object.fromEntries(keys.map(k=>[k,{right:0,wrong:0}])),stats:{correct:0,incorrect:0,neutral:0,expired:0},patterns:{}}])),pending:[],history:[],last:{}});
   function emaSeries(v,p){const k=2/(p+1),s=[v[0]];for(let i=1;i<v.length;i++)s.push(v[i]*k+s[i-1]*(1-k));return s;}
-  function features(candles,price,h){
-    const v=candles.map(c=>c.close); if(!Number.isFinite(price)||price<=0||!H.includes(h)||v.length<60||v.some(x=>!Number.isFinite(x)||x<=0))return null;
+  // The two horizons share an identical 60-candle indicator history. Preserve
+  // the exact calculation order; derive only the horizon-specific momentum twice.
+  function sharedFeatures(candles,price){
+    const v=candles.map(c=>c.close);if(!Number.isFinite(price)||price<=0||v.length<60||v.some(x=>!Number.isFinite(x)||x<=0))return null;
     v[v.length-1]=price;
     const e9=emaSeries(v,9).at(-1),e21=emaSeries(v,21).at(-1),e12=emaSeries(v,12),e26=emaSeries(v,26),line=e12.map((x,i)=>x-e26[i]),macd=line.at(-1),hist=macd-emaSeries(line,9).at(-1);
     let gain=0,loss=0;for(let i=v.length-14;i<v.length;i++){const d=v[i]-v[i-1];gain+=Math.max(d,0);loss+=Math.max(-d,0);}
     const rsi=gain===0&&loss===0?50:loss===0?100:100-100/(1+gain/loss);
-    const momentum=(price/v.at(-1-h)-1)*100;
     const meanMove=v.slice(-16).slice(1).reduce((sum,x,i)=>sum+Math.abs(x-v[v.length-16+i]),0)/15;
+    return {v,price,e9,e21,rsi,macd,hist,meanMove};
+  }
+  function horizonFeatures(shared,h){
+    if(!shared||!H.includes(h))return null;
+    const {v,price,e9,e21,rsi,macd,hist,meanMove}=shared;
+    const momentum=(price/v.at(-1-h)-1)*100;
     return {e9,e21,rsi,macd,hist,momentum,meanMove,factors:{ema:sign(e9-e21),rsi:rsi>55?1:rsi<45?-1:0,macd:sign(hist),momentum:sign(momentum,.015)}};
   }
-  function predict(state,h,candles,price,extra={}){
-    const f=features(candles,price,h);if(!f)return null;
+  function features(candles,price,h){return H.includes(h)?horizonFeatures(sharedFeatures(candles,price),h):null;}
+  function scoreFeatures(state,h,f,extra={}){
+    if(!f)return null;
     const factors={...f.factors,...extra},own=state.models[h],other=state.models[h===5?15:5];let score=0,total=0;
     for(const k of keys){if(!Number.isFinite(factors[k]))continue;const n=other.observations[k].right+other.observations[k].wrong;const transfer=.25*Math.min(1,n/100);const w=own.weights[k]*(1-transfer)+other.weights[k]*transfer;score+=w*clamp(factors[k],-1,1);total+=w;}
     score=total?score/total:0;
     const pattern=keys.map(k=>!Number.isFinite(factors[k])?'?':factors[k]>0?'+':factors[k]<0?'-':'0').join('');
     const p=own.patterns[pattern];if(p&&p.up+p.down>=20){const learned=(p.up-p.down)/(p.up+p.down+20);score=.85*score+.15*learned;}
     return {h,score,agreement:Math.round(Math.abs(score)*100),direction:sign(score,.22),factors,pattern,features:f};
+  }
+  function predict(state,h,candles,price,extra={}){return scoreFeatures(state,h,features(candles,price,h),extra);}
+  function predictPair(state,candles,price,extras={}){
+    const shared=sharedFeatures(candles,price);
+    return Object.fromEntries(H.map(h=>[h,scoreFeatures(state,h,horizonFeatures(shared,h),extras[h])]));
   }
   // Round boundaries are multiples of 5/15 minutes. These align with Eastern
   // wall-clock minutes (including EST/EDT); timestamps remain unambiguous UTC.
@@ -192,5 +205,5 @@
     }
     state.pending=remaining;state.history=state.history.slice(0,1000);return changed;
   }
-  return {init,migrate,features,predict,createRound,resolveRounds,ensureMonitor,observeRound,resolveMonitors,roundStart,roundContext,closeAt,ROUND_GRACE,LOCK_SCORE,FLIP_SCORE,CONFIRM_TICKS,CONFIRM_MS,LOCK_MIN_LEFT,keys,H};
+  return {init,migrate,features,predict,predictPair,createRound,resolveRounds,ensureMonitor,observeRound,resolveMonitors,roundStart,roundContext,closeAt,ROUND_GRACE,LOCK_SCORE,FLIP_SCORE,CONFIRM_TICKS,CONFIRM_MS,LOCK_MIN_LEFT,keys,H};
 });
