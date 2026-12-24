@@ -1,0 +1,1 @@
+window.BTCFilter={valid(r,p,now){return !!r&&!r.manual&&Number.isFinite(r.entry)&&r.entry>0&&Number.isFinite(p?.price)&&p.price>0&&now>=r.time&&now<r.target-10000;}};
