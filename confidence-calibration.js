@@ -1,0 +1,1 @@
+window.BTCCalibration={estimate(rows,p,h,name='baseline'){const a=rows.filter(x=>x.h===h&&Number.isFinite(x.p?.[name])&&Math.abs(x.p[name]-p)<.1).slice(-300);return {n:a.length,p:a.length>=30?(a.reduce((s,x)=>s+x.y,0)+5*p)/(a.length+5):null};}};
