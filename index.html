@@ -22,10 +22,9 @@ header #clock{font-size:13px}
 .chart-key{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;color:var(--muted);font-size:12px}
 .chart-key span{display:inline-flex;align-items:center;gap:5px}
 .chart-key i{display:inline-block;width:17px;border-top:2px solid}
-.chart-key .five{border-top-style:dashed;border-color:#53c9ff}
 .chart-key .fifteen{border-color:#c694ff}
 .chart-key .spot{border-top-style:dashed;border-color:#eac16b}
-.market-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.market-grid{grid-template-columns:1fr;gap:0}
 .round-panel .sectiontop h2{margin:0;font-size:16px}
 .round-panel .target-price{font-size:clamp(23px,4vw,29px);overflow-wrap:anywhere}
 .round-panel .signal{font-size:30px}
@@ -48,7 +47,13 @@ header #clock{font-size:13px}
 .accuracy-card{min-width:0;padding:12px;background:#101825;border:1px solid var(--line);border-radius:10px;font-size:13px}
 .accuracy-card strong{display:block;color:var(--text);font-size:28px;line-height:1.3;font-variant-numeric:tabular-nums}
 .accuracy-card small{display:block;line-height:1.4}
-.accuracy-lock-count{margin-top:9px;padding-top:8px;border-top:1px solid var(--line)}
+.accuracy-summary{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 2px}
+.accuracy-summary strong{display:block;font-size:29px;color:var(--text);font-variant-numeric:tabular-nums}
+.accuracy-card.accuracy-correct{background:#103128;border-color:#2c8e70}
+.accuracy-card.accuracy-wrong{background:#341d29;border-color:#93485b}
+.accuracy-card strong.up{color:var(--up)}
+.accuracy-card strong.down{color:var(--down)}
+.accuracy-lock-count{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:13px}
 .accuracy-table{width:100%;min-width:0;border-collapse:collapse;table-layout:fixed;font-size:12px}
 .accuracy-table th,.accuracy-table td{text-align:left;padding:9px 4px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .accuracy-table th:first-child{width:37%}
@@ -62,7 +67,7 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <body>
 <main>
 <header>
-  <div><h1>BTC Adaptive Predictor</h1><p>Live Polymarket predictions</p></div>
+  <div><h1>BTC Adaptive Predictor</h1><p>Live 15-minute Polymarket predictions</p></div>
   <div id="clock">—</div>
 </header>
 <section class="panel overview">
@@ -77,18 +82,18 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
       <option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option>
     </select>
   </div>
-  <div class="chart"><canvas id="chart" aria-label="Live BTC candlestick chart and market target levels"></canvas></div>
-  <div class="chart-key" aria-label="Chart line key"><span><i class="five"></i>5m target</span><span><i class="fifteen"></i>15m target</span><span><i class="spot"></i>BTC spot</span></div>
+  <div class="chart"><canvas id="chart" aria-label="Live BTC candlestick chart and 15-minute market target level"></canvas></div>
+  <div class="chart-key" aria-label="Chart line key"><span><i class="fifteen"></i>15m target</span><span><i class="spot"></i>BTC spot</span></div>
   <p id="chartStatus" class="muted">Waiting for real candles…</p>
 </section>
 <div id="marketFlipAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
 <div id="marketForecast" class="market-grid"></div>
 <section class="panel" aria-labelledby="accuracyHeading">
-  <h2 id="accuracyHeading">Prediction accuracy</h2>
+  <h2 id="accuracyHeading">Correct vs wrong results</h2>
   <div class="accuracy-totals" id="accuracyTotals"></div>
   <h2>Recent settled results</h2>
   <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
-  <p class="muted">Verified provider results in retained browser history. Locks include prior thresholds. Pending, unverified, expired and invalidated calls are excluded.</p>
+  <p class="muted">Verified 15-minute results in retained browser history. Pending, unverified, expired and invalidated calls are excluded. Lock totals include prior thresholds.</p>
   <p id="patternProgress" class="muted">Pattern learner is loading…</p>
 </section>
 <footer>Model signals are not guaranteed outcomes. No orders are executed by this predictor.</footer>
@@ -119,4 +124,4 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <script src="model-promotion.js?v=1"></script>
 <script src="mistake-analysis.js?v=1"></script>
 <script src="signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=1"></script><script src="app.js?v=23"></script></body></html>
+<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=1"></script><script src="app.js?v=24"></script></body></html>
