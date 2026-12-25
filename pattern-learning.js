@@ -63,7 +63,7 @@
     const other=finite(c.otherScore)?c.otherScore:0,alignment=Math.abs(other)<.22||Math.abs(f.score)<.22?'mixed':Math.sign(other)===Math.sign(f.score)?'aligned-'+dir(f.score):'conflict';
     const phase=finite(c.remaining)&&finite(c.span)&&c.span>0?clip(c.remaining/c.span,0,1):1,phaseName=phase>2/3?'early':phase>1/3?'mid':'late';
     const gap=finite(c.entry)?(p.price-c.entry)/(p.move*Math.sqrt(Math.max(1,(c.remaining||M)/M))):0,target=Math.abs(gap)<.35?'near':gap>0?'above':'below';
-    const q=c.polymarket,spread=q?.kind==='book'&&finite(q.upBid)&&finite(q.upAsk)&&q.upAsk>=q.upBid&&q.upBid>=0&&q.upAsk<=1?q.upAsk-q.upBid:null,liquidity=spread===null?'missing':spread>.08?'wide':spread<.025?'tight':'normal';
+    const q=c.polymarket,spread=q?.kind==='book'&&finite(q.at)&&finite(c.now)&&c.now>=q.at&&c.now-q.at<=5000&&finite(q.upBid)&&finite(q.upAsk)&&q.upAsk>=q.upBid&&q.upBid>=0&&q.upAsk<=1?q.upAsk-q.upBid:null,liquidity=spread===null?'missing':spread>.08?'wide':spread<.025?'tight':'normal';
     return ['trend:'+trend,'momentum:'+momentum,'volatility:'+volatility,'unusual:'+unusual,'candle:'+candle,'breakout:'+breakout,'volume:'+volume,'alignment:'+alignment,'target:'+target,'phase:'+phaseName,'spread:'+liquidity,'regime:'+trend+'|'+volatility+'|'+phaseName,'setup:'+trend+'|'+momentum+'|'+target];
   }
   function evaluate(state,h,f,p,context={}){
