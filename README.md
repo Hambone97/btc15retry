@@ -1,5 +1,18 @@
 # BTC Adaptive Predictor
 
+## Deploy the always-on server to Render
+
+The included `render.yaml` is an optional deployment Blueprint, not an active deployment. It provisions a separate Node web service with one paid instance and a persistent 1 GB disk. Import it only after approving all hosting charges. The GitHub Pages frontend and the separate trader service are unchanged.
+
+1. In Render, import the Blueprint from this repo's `main` branch. Review its cost and service name before applying it. The Blueprint enables independent background research, mounts `/var/data`, and generates a secret dashboard token. It does not include market-data credentials.
+2. After deployment, visit the assigned HTTPS service URL followed by `/health`. `research.enabled` and `recentHeartbeat` should be true. `collecting` becomes true when a recent real research checkpoint exists; an initial waiting period or missing market data is normal. A successful HTTP response alone does not prove market data is available.
+3. Open the GitHub Pages predictor, expand Optional private data backend, enter the service HTTPS URL and the private generated dashboard token from the Render service environment page, then Connect. Do not include the token in a URL or commit it.
+4. To enable the matching Chainlink 60-second BTC/USD TWAP stream, privately configure these four environment variables on the service: `CHAINLINK_API_KEY` (the Data Streams Username per PolyBolt docs), `POLY_CLOB_API_KEY`, `POLY_CLOB_API_SECRET`, and `POLY_CLOB_API_PASSPHRASE`. Obtain legitimate data access first, review provider fees and licensing, and never put wallet private keys or seed phrases in the server. Redeploy, then confirm `chainlink.configured` and `chainlink.live` in `/health`.
+5. Research checkpoints persist to the mounted disk, even during service restarts. The backend uses an independent shadow-model cohort; the browser's pre-existing outcome counters and learning history stay local and separate. The service records independent 15-minute forecasts and verified outcomes. Browser-close operation requires the paid always-on service to actually be running; free hosting cannot guarantee it.
+
+No market orders are submitted by this service. Credentials, persistent disk data, and authenticated feed values are not part of the public project.
+
+
 ## 15-minute research engine upgrade (v26)
 
 The user-facing outcome counters, chart, AI reading, and first eligible 71% lock remain on the 15-minute dashboard. Five-minute data still provides internal context. This is a research predictor, not an order-execution service.
