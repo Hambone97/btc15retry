@@ -119,7 +119,7 @@
     if(data.symbol&&String(data.symbol).toUpperCase()!=='BTC')return null;
     const variant=s.h===5?'fiveminute':'fifteen';
     if(data.variant&&data.variant!==variant)return null;
-    const entry=positive(data.openPrice);
+    const entry=positive(data.openPrice??data.open_price??data.priceToBeat??data.price_to_beat);
     const exit=now>=s.target&&data.completed===true&&data.incomplete!==true?positive(data.closePrice):null;
     return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual:entry!==null&&exit!==null?(exit>=entry?1:-1):null,source:'Polymarket page',sourceRank:1,benchmarkPrice:positive(data.currentPrice??data.current_price),benchmarkAt:Number.isFinite(timestamp)?timestamp:null};
   }
@@ -130,12 +130,13 @@
       if(!event||event.slug!==s.slug)return null;
       const end=date(event.endDate??event.end_date);
       if(Number.isFinite(end)&&end!==s.target)return null;
-      const meta=event.eventMetadata??event.event_metadata??{};
+      const metadata=x=>{if(typeof x==='string'){try{return JSON.parse(x)||{};}catch{return {};}}return x&&typeof x==='object'?x:{};};
+      const meta=metadata(event.eventMetadata??event.event_metadata);
       // The Gamma event's price metadata, when present, is the market's own
       // reference. No order book odds, spot candles or prior-window fallback.
       const mm=(event.markets||[]).find(m=>m.slug===s.slug)||((event.markets||[]).length===1?event.markets[0]:null);
-      const nested=mm?.eventMetadata??mm?.event_metadata??{};
-      const entry=positive(meta.priceToBeat??meta.price_to_beat??nested.priceToBeat??nested.price_to_beat);
+      const nested=metadata(mm?.eventMetadata??mm?.event_metadata);
+      const entry=[meta.priceToBeat,meta.price_to_beat,nested.priceToBeat,nested.price_to_beat,event.priceToBeat,event.price_to_beat,mm?.priceToBeat,mm?.price_to_beat].map(positive).find(x=>x!==null)??null;
       const exit=now>=s.target?positive(meta.finalPrice??meta.final_price):null;
       const actual=entry!==null&&exit!==null?(exit>=entry?1:-1):null;
       return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual,source:'Gamma',sourceRank:2,quote:parsePolyQuote(event,s,now)};
@@ -186,7 +187,7 @@
       }
       if(first)return first;if(lastError)throw lastError;return null;
     }
-    const results=await Promise.allSettled([gamma(),(async()=>{const r=parseWebPrice(s,await get(webPriceUrl(s)),now);if(r&&now<s.target)onPartial(r);return r;})()]);
+    const results=await Promise.allSettled([gamma(),(async()=>{const r=parseWebPrice(s,await get(webPriceUrl(s)),Date.now());if(r&&now<s.target)onPartial(r);return r;})()]);
     const data=results.filter(r=>r.status==='fulfilled').map(r=>r.value).filter(Boolean);
     if(!data.length&&results.every(r=>r.status==='rejected'))throw results[0].reason;
     const validData=data.filter(valid).sort((a,b)=>(b.sourceRank||0)-(a.sourceRank||0));
