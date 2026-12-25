@@ -71,7 +71,9 @@
     if(!bids.length||!asks.length)return null;
     const bid=Math.max(...bids),ask=Math.min(...asks);
     if(ask<bid)return null;
-    return {bid,ask,mid:(bid+ask)/2,at:t};
+    const depth=(rows,side,top)=>array(rows).filter(x=>n(x.size)>0&&probability(x.price)!==null&&Math.abs(Number(x.price)-top)<=.03).reduce((sum,x)=>sum+Number(x.size),0);
+    const bidDepth=depth(raw.bids,'bid',bid),askDepth=depth(raw.asks,'ask',ask);
+    return {bid,ask,mid:(bid+ask)/2,at:t,depthAt:t,bidDepth,askDepth};
   }
   function parseSocketQuotes(message,now){
     const out=[],messages=Array.isArray(message)?message:[message];
@@ -92,7 +94,7 @@
     const r=await Promise.allSettled(['up','down'].map(k=>get('https://clob.polymarket.com/book?token_id='+encodeURIComponent(tokens[k])).then(raw=>parseBook(raw,tokens[k],clock()))));
     const [up,down]=r.map(x=>x.status==='fulfilled'?x.value:null);
     if(!up&&!down)return null;
-    return {up:up?.mid??null,down:down?.mid??null,upBid:up?.bid??null,upAsk:up?.ask??null,downBid:down?.bid??null,downAsk:down?.ask??null,at:Math.min(...[up,down].filter(Boolean).map(x=>x.at)),source:'Polymarket order book',kind:'book',tokens};
+    return {up:up?.mid??null,down:down?.mid??null,upBid:up?.bid??null,upAsk:up?.ask??null,downBid:down?.bid??null,downAsk:down?.ask??null,at:Math.min(...[up,down].filter(Boolean).map(x=>x.at)),source:'Polymarket order book',kind:'book',tokens,upDepth:up?.bidDepth,upAskDepth:up?.askDepth,downDepth:down?.bidDepth,downAskDepth:down?.askDepth,depthAt:up&&down?Math.min(up.depthAt,down.depthAt):null};
   }
   function benchmark(event){const m=(event?.markets||[])[0];return String(event?.resolutionSource??event?.resolution_source??m?.resolutionSource??m?.resolution_source??'').toLowerCase().replace(/\/$/,'');}
   function boundaryFallback(s,current,previous,now){
@@ -139,7 +141,7 @@
       const entry=[meta.priceToBeat,meta.price_to_beat,nested.priceToBeat,nested.price_to_beat,event.priceToBeat,event.price_to_beat,mm?.priceToBeat,mm?.price_to_beat].map(positive).find(x=>x!==null)??null;
       const exit=now>=s.target?positive(meta.finalPrice??meta.final_price):null;
       const actual=entry!==null&&exit!==null?(exit>=entry?1:-1):null;
-      return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual,source:'Gamma',sourceRank:2,quote:parsePolyQuote(event,s,now)};
+      return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual,source:'Gamma',sourceRank:2,benchmarkKind:benchmark(event).includes('btc-usd-twap-60s-streams')?'chainlink-twap60':null,quote:parsePolyQuote(event,s,now)};
     }
     const candidates=Array.isArray(data?.markets)?data.markets:[data?.market].filter(Boolean);
     const valid=candidates.filter(m=>typeof m?.ticker==='string'&&m.ticker.startsWith('KXBTC15M-')&&date(m.close_time)===s.target);
@@ -245,10 +247,11 @@
       finish(state,r,null,null,now,'INVALIDATED');r=null;changed=true;
     }
     if(r&&rank>priorRank){r.sourceRank=rank;r.source=data.source||r.source;changed=true;}
+    if(r&&data.benchmarkKind==='chainlink-twap60'&&r.benchmarkKind!==data.benchmarkKind){r.benchmarkKind=data.benchmarkKind;changed=true;}
     if(!r&&now>=s.target)return changed;
     if(r?.manual){r.manual=false;r.marketId=data.marketId;r.verifiedAt=now;r.link=s.market==='Polymarket'?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m';changed=true;}
     if(!r){
-      r=state.rounds[s.id]={...s,marketId:data.marketId,link:s.market==='Polymarket'?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m/'+encodeURIComponent(data.marketId.toLowerCase()),entry:positive(data.entry),publishedAt:now,verifiedAt:now,manual:false,source:data.source||s.market,sourceRank:rank,venue:null,prediction:null,lock:null,flips:[],flipCount:0,lastDirection:0};changed=true;
+      r=state.rounds[s.id]={...s,marketId:data.marketId,link:s.market==='Polymarket'?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m/'+encodeURIComponent(data.marketId.toLowerCase()),entry:positive(data.entry),publishedAt:now,verifiedAt:now,manual:false,source:data.source||s.market,sourceRank:rank,benchmarkKind:data.benchmarkKind||null,venue:null,prediction:null,lock:null,flips:[],flipCount:0,lastDirection:0};changed=true;
     }
     if(now>=r.target&&(data.actual===1||data.actual===-1)){
       finish(state,r,data.actual,positive(data.exit),now,null);changed=true;
@@ -285,3 +288,4 @@
   }
   return {M,RECOVERY,markets,spec,active,label,key,url,webPriceUrl,kalshiAlternate,kalshiTicker,kalshiSingle,gammaQuery,parsePolyQuote,parseKalshiQuote,parseBook,parseSocketQuotes,fetchPolyBooks,boundaryFallback,parse,parseWebPrice,fetchTarget,init,restore,ingest,manualTarget,expire,adjusted,updatePrediction};
 });
+
