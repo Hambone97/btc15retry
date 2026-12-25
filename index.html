@@ -82,7 +82,7 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <section class="panel overview">
   <small>LIVE BTC PRICE · USD</small>
   <div class="price" id="price">—</div>
-  <div id="connection" class="muted">Connecting to market…</div>
+  <div id="connection" class="muted">Connecting to market…</div><small id="qualityStatus" class="muted">Research and monitoring loading…</small>
 </section>
 <section class="panel outcomes-panel" aria-labelledby="accuracyHeading">
   <h2 id="accuracyHeading">15-Minute Outcomes · Right vs Wrong</h2>
@@ -113,6 +113,7 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
   <p class="muted">Verified 15-minute results in retained browser history. Pending, unverified, expired and invalidated calls are excluded. Lock totals include prior thresholds.</p>
   <p id="patternProgress" class="muted">Pattern learner is loading…</p>
 </section>
+<details class="panel" style="font-size:13px"><summary>Optional private data backend</summary><p class="muted">Connect an already hosted server for Chainlink TWAP data. Enter the server token privately.</p><input id="backendUrl" type="url" placeholder="https://your-server" aria-label="Backend URL"><input id="backendToken" type="password" autocomplete="off" placeholder="Private dashboard token" aria-label="Private dashboard token"><button id="connect" type="button">Connect</button><div id="backendStatus" class="muted"></div></details>
 <footer>Model signals are not guaranteed outcomes. No orders are executed by this predictor.</footer>
 
 <!-- Internal compatibility elements. Diagnostics and learning remain active,
@@ -130,15 +131,15 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
   <div id="lockStats"></div><table><tbody id="signalHistory"></tbody></table>
   <div id="weights"></div><div id="patterns"></div><button id="export" type="button">Export</button>
   <table><tbody id="history"></tbody></table>
-  <input id="backendUrl" type="url"><input id="backendToken" type="password" autocomplete="off">
-  <button id="connect" type="button">Connect</button><button id="refresh" type="button">Refresh</button><button id="reset" type="button">Reset</button><div id="backendStatus"></div>
+  <button id="refresh" type="button">Refresh</button><button id="reset" type="button">Reset</button>
 </div>
 </main>
-<script src="model.js?v=15"></script><script src="market-targets.js?v=16"></script><script src="continuous-learning.js?v=14"></script><script src="order-flow.js?v=1"></script>
-<script src="cross-exchange.js?v=1"></script>
+<script src="model.js?v=16"></script><script src="market-targets.js?v=17"></script><script src="continuous-learning.js?v=14"></script><script src="order-flow.js?v=1"></script>
+<script src="cross-exchange.js?v=2"></script>
 <script src="confidence-calibration.js?v=1"></script>
 <script src="historical-replay.js?v=1"></script>
 <script src="model-promotion.js?v=1"></script>
 <script src="mistake-analysis.js?v=1"></script>
 <script src="signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=1"></script><script src="app.js?v=25"></script></body></html>
+<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=1"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=26"></script></body></html>
+
