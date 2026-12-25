@@ -1,13 +1,13 @@
 /* Independent shadow forecasts. No live signal changes until validated. */
 (function(){
 'use strict';
-const key='btc_shadow_v1', names=['baseline','momentum','reversal','target','market','ensemble'], clip=p=>Math.max(.02,Math.min(.98,p)), prob=x=>clip(.5+.45*Math.tanh(x));
+const key='btc_shadow_v2', names=['baseline','momentum','reversal','target','market','ensemble'], clip=p=>Math.max(.02,Math.min(.98,p)), prob=x=>clip(.5+.45*Math.tanh(x));
 let db={pending:{},history:[]};try{const d=JSON.parse(localStorage.getItem(key));if(d&&d.pending&&Array.isArray(d.history))db=d;}catch{}
 let worker=null;try{worker=new Worker('research-worker.js?v=1');}catch{}
 let report={};if(worker)worker.onmessage=e=>{report=e.data;};
 function save(){try{localStorage.setItem(key,JSON.stringify(db));}catch{}}
 function capture(r,f,p,q,now){
-if(!r||r.manual||!r.verifiedAt||!p||!Number.isFinite(f?.score)||now>=r.target-10000||now<r.time||db.pending[r.id]||db.history.some(x=>x.id===r.id))return;
+if(!r||r.manual||!r.verifiedAt||!p||!Number.isFinite(f?.score)||now>=r.target-10000||now<(r.time+r.target)/2||db.pending[r.id]||db.history.some(x=>x.id===r.id))return;
 const baseline=clip(.5+.45*f.score), momentum=prob((p.returns[0]+p.returns[1]+p.returns[2])/3), reversal=prob(-p.rangePosition*(1-Math.abs(p.efficiency))), target=prob((p.price-r.entry)/(p.move*Math.sqrt(Math.max(1,(r.target-now)/60000)))), market=q?.kind==='book'&&Number.isFinite(q.up)&&Number.isFinite(q.upAsk)&&Number.isFinite(q.upBid)&&q.upAsk-q.upBid<=.15?clip(q.up):null;
 if(window.BTCFilter&&!BTCFilter.valid(r,p,now))return;
 const flow=window.BTCFlow?.read(q),cross=window.BTCCross?.read(p.price);
