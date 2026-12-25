@@ -72,7 +72,8 @@
     const remaining=finite(context.remaining)?Math.max(0,context.remaining):null,span=finite(context.span)&&context.span>0?context.span:1;
     const phase=remaining===null?1:clip(remaining/span,0,1);
     const gap=positive(context.entry)?Math.tanh((price-context.entry)/(move*Math.sqrt(Math.max(1,(remaining??M)/M)))):0;
-    const quote=q=>q?.kind==='book'&&finite(q.up)&&q.up>=0&&q.up<=1&&finite(q.upBid)&&finite(q.upAsk)&&q.upAsk>=q.upBid&&q.upAsk-q.upBid<=.25?[2*q.up-1,clip((q.upAsk-q.upBid)/.25,0,1),1]:[0,0,0];
+    const observedAt=finite(context.now)?context.now:prepared.time;
+    const quote=q=>q?.kind==='book'&&finite(q.at)&&observedAt>=q.at&&observedAt-q.at<=5000&&finite(q.up)&&q.up>=0&&q.up<=1&&finite(q.upBid)&&finite(q.upAsk)&&q.upAsk>=q.upBid&&q.upAsk-q.upBid<=.25?[2*q.up-1,clip((q.upAsk-q.upBid)/.25,0,1),1]:[0,0,0];
     const [pq,ps,pp]=quote(context.polymarket),[kq,ks,kp]=[0,0,0];
     const time=finite(context.now)?context.now:prepared.time;
     const angle=((time%(24*60*M))/(24*60*M))*Math.PI*2;
@@ -82,8 +83,12 @@
     return {x:x.map(v=>quant(clip(finite(v)?v:0,-1,1))),regime:(Math.abs(efficiency)>.55?'trend':'range')+'-'+(volShift>.25?'high':'normal')+'/'+(phase>2/3?'early':phase>1/3?'mid':'late')};
   }
   function vector(candles,price,base,context={}){return vectorPrepared(prepare(candles,price),base,context);}
+  // Evaluations can run hundreds of times between settlements; cache the
+  // immutable recent-window summary until the underlying cohort changes.
+  const summaryCache=new WeakMap();
   function summarize(m){
-    const r=m.recent,n=r.length;
+    const r=m.recent,n=r.length,cached=summaryCache.get(m);
+    if(cached&&cached.recent===r&&cached.length===n&&cached.rounds===m.rounds&&cached.last===r.at(-1))return cached.value;
     let up=0,bSum=0,cSum=0,dSum=0,bHit=0,cHit=0,dHit=0;
     for(const x of r){if(x.actual===1)up++;bSum+=x.baselineLoss;cSum+=x.challengerLoss;dSum+=x.deployedLoss;bHit+=x.baselineHit;cHit+=x.challengerHit;dHit+=x.deployedHit;}
     const down=n-up,avg=sum=>n?sum/n:null,b=avg(bSum),c=avg(cSum),bh=avg(bHit),ch=avg(cHit);
@@ -91,7 +96,7 @@
     // challenger may influence predictions only after sufficient two-sided
     // evidence and a better probability-error score without lower hit rate.
     const enabled=n>=30&&up>=8&&down>=8&&c<=b-.005&&ch>=bh-.000001;
-    return {n,up,down,baselineLoss:b,challengerLoss:c,deployedLoss:avg(dSum),baselineHit:bh,challengerHit:ch,deployedHit:avg(dHit),enabled,blend:enabled?Math.min(.3,.15+(n-30)*.0025):0};
+    const value={n,up,down,baselineLoss:b,challengerLoss:c,deployedLoss:avg(dSum),baselineHit:bh,challengerHit:ch,deployedHit:avg(dHit),enabled,blend:enabled?Math.min(.3,.15+(n-30)*.0025):0};summaryCache.set(m,{recent:r,length:n,rounds:m.rounds,last:r.at(-1),value});return value;
   }
   function evaluatePrepared(state,scope,base,prepared,context={}){
     const m=state.models[scope],vec=vectorPrepared(prepared,base,context);if(!m||!vec)return null;
