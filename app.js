@@ -16,6 +16,10 @@ try{
 }catch{storageOK=false;}
 let quoteDirty=false,liveStructureDirty=true,lastRoundMaintenance=0,maintenanceBoundary=-1,lastLiveAlertFresh=null,forecastProcessing=null;
 let learning=Learn.init(),learningStorageOK=true,baseForecasts={},marketForecasts={},lastLearningCheck=0;
+const Patterns=window.BTCPatternLearning,BEHAVIOR_KEY='btcBehaviorPatternLearning_v1';
+let behaviorLearning=Patterns?.init()||null,behaviorStorageOK=true;
+if(Patterns)try{behaviorLearning=Patterns.restore(JSON.parse(localStorage.getItem(BEHAVIOR_KEY)||'null'));}catch{behaviorStorageOK=false;}
+function saveBehavior(){if(!behaviorLearning)return;try{localStorage.setItem(BEHAVIOR_KEY,JSON.stringify(behaviorLearning));behaviorStorageOK=true;}catch{behaviorStorageOK=false;}}
 try{learning=Learn.restore(JSON.parse(localStorage.getItem(LEARN_KEY)||'null'));}catch{learningStorageOK=false;}
 function saveLearning(){try{localStorage.setItem(LEARN_KEY,JSON.stringify(learning));learningStorageOK=true;}catch{learningStorageOK=false;}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state));storageOK=true;}catch{storageOK=false;}}
@@ -147,7 +151,7 @@ function estimateText(p){
 function updateMarketPredictions(prepared,now,current,quotes){
   marketForecasts={};
   if(!alertFresh(now)){marketTrackers={};return;}
-  let changed=false,learned=false;
+  let changed=false,learned=false,behaviorChanged=false;
   const obs={now,eventTime,receivedAt,venue,price,seq:tickSeq};
   const ids=new Set(current.map(r=>r.id));
   for(const id of Object.keys(marketTrackers))if(!ids.has(id))delete marketTrackers[id];
@@ -158,8 +162,14 @@ function updateMarketPredictions(prepared,now,current,quotes){
     if(base&&!r.manual&&r.verifiedAt<=now){
       const sample={kind:'market',scope:r.market+'|'+r.h,h:r.h,time:r.time,target:r.target,entry:r.entry,marketId:r.marketId,verified:true};
       learned=Learn.invalidateChangedMarket(learning,sample,now)||learned;
-      const evaluation=Learn.evaluatePrepared(learning,sample.scope,base,prepared,learningContext(r.h,r.entry,r.time,r.target,now,quotes));
+      const context=learningContext(r.h,r.entry,r.time,r.target,now,quotes);
+      const evaluation=Learn.evaluatePrepared(learning,sample.scope,base,prepared,context);
       if(evaluation){f=evaluation.forecast;learned=Learn.capture(learning,sample,obs,evaluation)||learned;}
+      // Independent pattern challenger learns only from verified Polymarket rounds.
+      if(Patterns&&behaviorLearning&&r.market==='Polymarket'&&Number.isFinite(r.verifiedAt)&&r.verifiedAt>0){
+        const pattern=Patterns.evaluate(behaviorLearning,r.h,f,prepared,context);
+        if(pattern){behaviorChanged=Patterns.capture(behaviorLearning,sample,obs,pattern)||behaviorChanged;f=pattern.forecast;}
+      }
     }
     if(window.BTCShadow)BTCShadow.capture(r,f,prepared,quotes[r.h]?.Polymarket,now);
     marketForecasts[r.id]=f;
@@ -169,6 +179,7 @@ function updateMarketPredictions(prepared,now,current,quotes){
     changed=Model.observeRound({monitors:{[r.h+'|'+r.time]:r}},r.h,tracker,f,obs,{officialMarket:true,directionalEstimate:directionalEstimate(f)})||changed;
   }
   if(learned)saveLearning();
+  if(behaviorChanged)saveBehavior();
   if(changed){saveMarkets();dirty=true;liveStructureDirty=true;}
 }
 
@@ -212,7 +223,7 @@ function boundaryExtras(start,h){
 function processRounds(now=Date.now()){
   lastRoundMaintenance=now;maintenanceBoundary=Model.roundStart(now,5);
   let learned=Learn.resolveSpot(learning,confirmed,venue,now);
-  if(now-lastLearningCheck>=2000){lastLearningCheck=now;if(window.BTCShadow){BTCShadow.resolve(marketState.history,now);BTCShadow.render();}learned=Learn.resolveMarkets(learning,marketState.history,now)||learned;}
+  if(now-lastLearningCheck>=2000){lastLearningCheck=now;if(window.BTCShadow){BTCShadow.resolve(marketState.history,now);BTCShadow.render();}learned=Learn.resolveMarkets(learning,marketState.history,now)||learned;if(Patterns&&behaviorLearning&&Patterns.resolve(behaviorLearning,marketState.history,now)){saveBehavior();liveStructureDirty=true;}}
   if(learned)saveLearning();
   let changed=Model.resolveRounds(state,confirmed,venue,now);
   changed=Model.resolveMonitors(state,confirmed,venue,now)||changed;
@@ -381,7 +392,7 @@ function marketCallout(s,r,f,now){
   const live=alertFresh(now)&&(!r?.venue||r.venue===venue),lock=verified?r.lock:null,d=f?.direction;
   const estimate=live?directionalEstimate(f):null;
   const agreement=Number.isFinite(estimate)?estimateText(estimate)+' estimated '+dirName(d)+' (uncalibrated) · '+f.agreement+'% model agreement':f&&live?f.agreement+'% model agreement · no directional estimate':'Waiting for fresh model data';
-  let lockTitle='WATCHING',lockDetail='Locks on the first eligible tick at ≥80% model-estimated chance.',lockClass='hold';
+  let lockTitle='WATCHING',lockDetail='Locks on the first eligible tick at ≥71% model-estimated chance.',lockClass='hold';
   if(lock&&[1,-1].includes(lock.direction)){
     lockTitle='LOCKED '+dirName(lock.direction);lockClass=cls(lock.direction);
     lockDetail=fmt(lock.at)+' · '+(Number.isFinite(lock.estimatedProbability)?estimateText(lock.estimatedProbability)+' model estimate at lock (uncalibrated)':lock.agreement+'% agreement at legacy lock');
@@ -445,6 +456,28 @@ function renderFast(){
   if(liveStructureDirty||key!==lastUI||fresh(now)!==lastFresh||alertFresh(now)!==lastLiveAlertFresh){render();return;}
   updateFastReadings(now);
 }
+// Visible accuracy is calculated from settled provider outcomes, not fluctuations
+// in the live price or unverified/manual targets. Score predictions and locks separately.
+function verifiedResults(history){
+  const scored=(r,p)=>p&&[1,-1].includes(p.direction)&&Number.isFinite(p.at)&&p.at>=r.verifiedAt&&p.at<r.target&&['CORRECT','INCORRECT'].includes(p.result)?{direction:p.direction,result:p.direction===r.actual?'CORRECT':'INCORRECT'}:null;
+  return history.filter(r=>r.market==='Polymarket'&&H.includes(r.h)&&!r.manual&&Number.isFinite(r.verifiedAt)&&r.verifiedAt>0&&[1,-1].includes(r.actual)&&Number.isFinite(r.resolvedAt)&&r.resolvedAt>=r.target).map(r=>({h:r.h,time:r.time,target:r.target,actual:r.actual,prediction:scored(r,r.prediction),lock:scored(r,r.lock),lockPolicy:r.lock?.lockPolicy})).filter(r=>r.prediction||r.lock).sort((a,b)=>b.target-a.target||b.h-a.h);
+}
+let lastAccuracyKey='';
+function renderAccuracy(){
+  const list=$('accuracyHistory'),totals=$('accuracyTotals');if(!list||!totals)return;
+  const history=marketState.history,first=history[0],reports=Patterns&&behaviorLearning?H.map(h=>Patterns.report(behaviorLearning,h)):[];
+  const key=[history.length,first?.id,first?.resolvedAt,first?.prediction?.result,first?.lock?.result,...reports.map(r=>r.rounds+'|'+r.enabled),behaviorStorageOK].join('|');
+  if(key===lastAccuracyKey)return;lastAccuracyKey=key;
+  const rows=verifiedResults(history);
+  const count=(h,kind)=>{const eligible=rows.filter(r=>r.h===h&&r[kind]),correct=eligible.filter(r=>r[kind].result==='CORRECT').length,wrong=eligible.length-correct;return {correct,wrong,n:eligible.length,accuracy:eligible.length?(100*correct/eligible.length).toFixed(1)+'%':'—'};};
+  const counts=(x)=>'<span class="up">'+x.correct+' correct</span><span class="muted"> / </span><span class="down">'+x.wrong+' wrong</span>';
+  totals.innerHTML=H.map(h=>{const p=count(h,'prediction'),l=count(h,'lock');return '<div class="accuracy-card"><small>'+h+' MIN · RECORDED PREDICTIONS</small><strong>'+p.accuracy+'</strong><div>'+counts(p)+'</div><div class="accuracy-lock-count"><small>Locks · '+l.accuracy+'</small><div>'+counts(l)+'</div></div></div>';}).join('');
+  const cell=x=>x?'<span class="accuracy-result '+(x.result==='CORRECT'?'up':'down')+'">'+esc(x.result==='CORRECT'?'CORRECT':'WRONG')+'</span><small>'+dirName(x.direction)+'</small>':'<small>—</small>';
+  const when=t=>new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(t);
+  list.innerHTML=rows.slice(0,15).map(r=>'<tr><td><b>'+r.h+'m · '+dirName(r.actual)+'</b><small>'+esc(when(r.target))+' ET</small></td><td>'+cell(r.prediction)+'</td><td>'+cell(r.lock)+'</td></tr>').join('')||'<tr><td colspan="3" class="muted">Waiting for verified settled predictions.</td></tr>';
+  const progress=$('patternProgress');
+  if(progress)progress.textContent=reports.length?reports.map((r,i)=>H[i]+'m: '+r.rounds+' learned rounds · '+r.patterns+' patterns · '+(r.enabled?'validated blend active':'observing')).join(' | ')+(behaviorStorageOK?'':' · storage unavailable'): 'Pattern learning unavailable.';
+}
 function render(){
   const isFresh=fresh();if(lastFresh!==isFresh){lastFresh=isFresh;dirty=true;}lastLiveAlertFresh=alertFresh();
   status('clock',fmt(Date.now()));status('price',money(price));status('age',eventTime?Math.max(0,(Date.now()-eventTime)/1000).toFixed(1)+'s':'—');status('latency',eventTime?'Exchange → browser: ~'+(receivedAt-eventTime)+' ms (clock-dependent)':'Exchange → browser: —');status('processing','Local tick processing: '+(processing===null?'—':processing.toFixed(3)+' ms'));
@@ -470,6 +503,7 @@ function render(){
   syncManualTarget(now);
   const officialStats=Markets.markets.map(([m,h])=>{const s=marketState.stats[Markets.key(m,h)];return '<div class="metric"><small>'+esc(m)+' '+h+'m official results</small><b>'+s.prediction.correct+' / '+s.prediction.incorrect+'</b><small>Correct / incorrect predictions</small><div class="row"><span>Locks correct / incorrect</span><span>'+s.lock.correct+' / '+s.lock.incorrect+'</span></div><small>'+(s.prediction.expired+s.lock.expired)+' unavailable outcomes · '+(s.prediction.invalidated+s.lock.invalidated)+' invalidated by provider revision</small></div>';}).join('');
   $('marketStats').innerHTML=officialStats;
+  renderAccuracy();
   $('marketHistory').innerHTML=[...Object.values(marketState.rounds),...marketState.history].filter(r=>r.prediction||r.lock).sort((a,b)=>b.time-a.time).slice(0,50).map(r=>'<tr><td>'+esc(Markets.label(r))+' · '+fmt(r.time)+'</td><td>'+money(r.entry)+(r.manual?' (user-entered)':'')+' / '+money(r.exit)+'</td><td>'+(r.prediction?dirName(r.prediction.direction)+' · '+esc(r.prediction.result):'—')+'</td><td>'+(r.lock?dirName(r.lock.direction)+' · '+esc(r.lock.result):'—')+'</td><td>'+(r.flipCount||0)+'</td></tr>').join('')||'<tr><td colspan="5">Awaiting verified market predictions.</td></tr>';
   const alerts=[];for(const {spec:s,record:r} of official){const flip=r?.flips?.at(-1);if(!flip)continue;const id=r.id+'|'+r.flipCount;if(marketAnnounced[s.market+'|'+s.h]!==id){marketAnnounced[s.market+'|'+s.h]=id;alerts.push(Markets.label(s)+' flip alert '+dirName(flip.from)+' to '+dirName(flip.to));}}
   if(alerts.length)status('marketFlipAnnouncement',alerts.join('. '));
@@ -584,8 +618,8 @@ function draw(){
 }
 $('range').onchange=()=>{dirty=true;draw();};
 $('connect').onclick=connectBackend;$('refresh').onclick=()=>{connectBTC();refresh(true);refreshMarketTargets(true);};
-$('reset').onclick=()=>{if(confirm('Erase learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();learning=Learn.init();window.BTCShadow?.reset();saveLearning();lastLearningRender=-Infinity;baseForecasts={};marketForecasts={};marketTrackers={};marketAnnounced={};marketPolls.clear();chartCorrections={};saveCorrections();forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
-$('export').onclick=()=>{const blob=new Blob([JSON.stringify({...state,officialMarkets:marketState,continuousLearning:learning,shadowResearch:window.BTCShadow?.export()},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='btc-learning.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$('reset').onclick=()=>{if(confirm('Erase learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();learning=Learn.init();behaviorLearning=Patterns?.init()||null;saveBehavior();lastAccuracyKey='';window.BTCShadow?.reset();saveLearning();lastLearningRender=-Infinity;baseForecasts={};marketForecasts={};marketTrackers={};marketAnnounced={};marketPolls.clear();chartCorrections={};saveCorrections();forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
+$('export').onclick=()=>{const blob=new Blob([JSON.stringify({...state,officialMarkets:marketState,continuousLearning:learning,behaviorPatternLearning:behaviorLearning,shadowResearch:window.BTCShadow?.export()},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='btc-learning.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 window.addEventListener('resize',()=>{dirty=true;draw();});if('ResizeObserver'in window)new ResizeObserver(()=>{dirty=true;draw();}).observe($('chart'));
 window.addEventListener('online',()=>{connectBTC();refresh(true);refreshMarketTargets(true);});document.addEventListener('visibilitychange',()=>{if(!document.hidden){connectBTC();refresh(true);refreshMarketTargets(true);render();dirty=true;draw();}});
 try{$('backendUrl').value=localStorage.getItem('btc_backend_url')||(!location.hostname.endsWith('github.io')&&location.protocol!=='file:'?location.origin:'');}catch{}
