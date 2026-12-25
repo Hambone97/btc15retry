@@ -460,23 +460,24 @@ function renderFast(){
 // in the live price or unverified/manual targets. Score predictions and locks separately.
 function verifiedResults(history){
   const scored=(r,p)=>p&&[1,-1].includes(p.direction)&&Number.isFinite(p.at)&&p.at>=r.verifiedAt&&p.at<r.target&&['CORRECT','INCORRECT'].includes(p.result)?{direction:p.direction,result:p.direction===r.actual?'CORRECT':'INCORRECT'}:null;
-  return history.filter(r=>r.market==='Polymarket'&&H.includes(r.h)&&!r.manual&&Number.isFinite(r.verifiedAt)&&r.verifiedAt>0&&[1,-1].includes(r.actual)&&Number.isFinite(r.resolvedAt)&&r.resolvedAt>=r.target).map(r=>({h:r.h,time:r.time,target:r.target,actual:r.actual,prediction:scored(r,r.prediction),lock:scored(r,r.lock),lockPolicy:r.lock?.lockPolicy})).filter(r=>r.prediction||r.lock).sort((a,b)=>b.target-a.target||b.h-a.h);
+  return history.filter(r=>r.market==='Polymarket'&&r.h===15&&!r.manual&&Number.isFinite(r.verifiedAt)&&r.verifiedAt>0&&[1,-1].includes(r.actual)&&Number.isFinite(r.resolvedAt)&&r.resolvedAt>=r.target).map(r=>({h:r.h,time:r.time,target:r.target,actual:r.actual,prediction:scored(r,r.prediction),lock:scored(r,r.lock),lockPolicy:r.lock?.lockPolicy})).filter(r=>r.prediction||r.lock).sort((a,b)=>b.target-a.target||b.h-a.h);
 }
 let lastAccuracyKey='';
 function renderAccuracy(){
   const list=$('accuracyHistory'),totals=$('accuracyTotals');if(!list||!totals)return;
-  const history=marketState.history,first=history[0],reports=Patterns&&behaviorLearning?H.map(h=>Patterns.report(behaviorLearning,h)):[];
+  const history=marketState.history,first=history[0],reports=Patterns&&behaviorLearning?[Patterns.report(behaviorLearning,15)]:[];
   const key=[history.length,first?.id,first?.resolvedAt,first?.prediction?.result,first?.lock?.result,...reports.map(r=>r.rounds+'|'+r.enabled),behaviorStorageOK].join('|');
   if(key===lastAccuracyKey)return;lastAccuracyKey=key;
   const rows=verifiedResults(history);
   const count=(h,kind)=>{const eligible=rows.filter(r=>r.h===h&&r[kind]),correct=eligible.filter(r=>r[kind].result==='CORRECT').length,wrong=eligible.length-correct;return {correct,wrong,n:eligible.length,accuracy:eligible.length?(100*correct/eligible.length).toFixed(1)+'%':'—'};};
   const counts=(x)=>'<span class="up">'+x.correct+' correct</span><span class="muted"> / </span><span class="down">'+x.wrong+' wrong</span>';
-  totals.innerHTML=H.map(h=>{const p=count(h,'prediction'),l=count(h,'lock');return '<div class="accuracy-card"><small>'+h+' MIN · RECORDED PREDICTIONS</small><strong>'+p.accuracy+'</strong><div>'+counts(p)+'</div><div class="accuracy-lock-count"><small>Locks · '+l.accuracy+'</small><div>'+counts(l)+'</div></div></div>';}).join('');
+  const p=count(15,'prediction'),l=count(15,'lock');
+  totals.innerHTML='<div class="accuracy-summary"><div><small>15-MIN PREDICTION ACCURACY</small><strong>'+p.accuracy+'</strong></div><small>'+p.n+' settled predictions</small></div><div class="accuracy-card accuracy-correct"><small>CORRECT PREDICTIONS</small><strong class="up">'+p.correct+'</strong></div><div class="accuracy-card accuracy-wrong"><small>WRONG PREDICTIONS</small><strong class="down">'+p.wrong+'</strong></div><div class="accuracy-lock-count"><small>Lock accuracy · '+l.accuracy+'</small><div>'+counts(l)+'</div></div>';
   const cell=x=>x?'<span class="accuracy-result '+(x.result==='CORRECT'?'up':'down')+'">'+esc(x.result==='CORRECT'?'CORRECT':'WRONG')+'</span><small>'+dirName(x.direction)+'</small>':'<small>—</small>';
   const when=t=>new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(t);
-  list.innerHTML=rows.slice(0,15).map(r=>'<tr><td><b>'+r.h+'m · '+dirName(r.actual)+'</b><small>'+esc(when(r.target))+' ET</small></td><td>'+cell(r.prediction)+'</td><td>'+cell(r.lock)+'</td></tr>').join('')||'<tr><td colspan="3" class="muted">Waiting for verified settled predictions.</td></tr>';
+  list.innerHTML=rows.slice(0,15).map(r=>'<tr><td><b>'+dirName(r.actual)+'</b><small>'+esc(when(r.target))+' ET</small></td><td>'+cell(r.prediction)+'</td><td>'+cell(r.lock)+'</td></tr>').join('')||'<tr><td colspan="3" class="muted">Waiting for verified settled predictions.</td></tr>';
   const progress=$('patternProgress');
-  if(progress)progress.textContent=reports.length?reports.map((r,i)=>H[i]+'m: '+r.rounds+' learned rounds · '+r.patterns+' patterns · '+(r.enabled?'validated blend active':'observing')).join(' | ')+(behaviorStorageOK?'':' · storage unavailable'): 'Pattern learning unavailable.';
+  if(progress)progress.textContent=reports.length?'Pattern learning: '+reports[0].rounds+' learned rounds · '+reports[0].patterns+' patterns · '+(reports[0].enabled?'validated blend active':'observing')+(behaviorStorageOK?'':' · storage unavailable'): 'Pattern learning unavailable.';
 }
 function render(){
   const isFresh=fresh();if(lastFresh!==isFresh){lastFresh=isFresh;dirty=true;}lastLiveAlertFresh=alertFresh();
@@ -491,7 +492,7 @@ function render(){
   const official=Markets.active(now).map(s=>({spec:s,record:marketState.rounds[s.id],correction:chartCorrections[s.id],provisional:provisionalTargets.get(s.id),quote:quoteFor(s,now),benchmark:providerBenchmarks.get(s.id)}));
   const marketClass=s=>s.market==='Kalshi'?'kalshi':String(s.h);
   $('targetLegend').innerHTML=official.map(({spec:s,record:r,correction:c,provisional:p})=>'<div class="target-chip"><span class="target-swatch target-'+marketClass(s)+'"></span><div><small>'+esc(Markets.label(s))+' price to beat</small><b>'+money(Number.isFinite(c)?c:r?.entry??p?.entry)+'</b><small>'+esc(Number.isFinite(c)?'Chart correction · official '+money(r?.entry):r?(r.manual?'User-entered · unverified':(r.source||'Provider')+' target'):p?'Same-boundary close · provisional':marketStatus[s.id]||'Waiting for official target')+'</small></div></div>').join('');
-  $('marketForecast').innerHTML=official.map(({spec:s,record:r,provisional:p,quote:q,benchmark:b})=>{
+  $('marketForecast').innerHTML=official.filter(({spec})=>spec.market==='Polymarket'&&spec.h===15).map(({spec:s,record:r,provisional:p,quote:q,benchmark:b})=>{
     const sec=Math.max(0,Math.ceil((s.target-now)/1000)),{ref,f,gap}=marketReading(s,r,p,now),l=r?.lock,flip=r?.flips?.at(-1),field=marketField(s);
     const callout=marketCallout(s,r,f,now);
     const cents=x=>Number.isFinite(x)?(x*100).toFixed(1).replace(/\.0$/,'')+'¢':'—';
@@ -505,7 +506,7 @@ function render(){
   $('marketStats').innerHTML=officialStats;
   renderAccuracy();
   $('marketHistory').innerHTML=[...Object.values(marketState.rounds),...marketState.history].filter(r=>r.prediction||r.lock).sort((a,b)=>b.time-a.time).slice(0,50).map(r=>'<tr><td>'+esc(Markets.label(r))+' · '+fmt(r.time)+'</td><td>'+money(r.entry)+(r.manual?' (user-entered)':'')+' / '+money(r.exit)+'</td><td>'+(r.prediction?dirName(r.prediction.direction)+' · '+esc(r.prediction.result):'—')+'</td><td>'+(r.lock?dirName(r.lock.direction)+' · '+esc(r.lock.result):'—')+'</td><td>'+(r.flipCount||0)+'</td></tr>').join('')||'<tr><td colspan="5">Awaiting verified market predictions.</td></tr>';
-  const alerts=[];for(const {spec:s,record:r} of official){const flip=r?.flips?.at(-1);if(!flip)continue;const id=r.id+'|'+r.flipCount;if(marketAnnounced[s.market+'|'+s.h]!==id){marketAnnounced[s.market+'|'+s.h]=id;alerts.push(Markets.label(s)+' flip alert '+dirName(flip.from)+' to '+dirName(flip.to));}}
+  const alerts=[];for(const {spec:s,record:r} of official){if(s.market!=='Polymarket'||s.h!==15)continue;const flip=r?.flips?.at(-1);if(!flip)continue;const id=r.id+'|'+r.flipCount;if(marketAnnounced[s.market+'|'+s.h]!==id){marketAnnounced[s.market+'|'+s.h]=id;alerts.push(Markets.label(s)+' flip alert '+dirName(flip.from)+' to '+dirName(flip.to));}}
   if(alerts.length)status('marketFlipAnnouncement',alerts.join('. '));
   $('forecast').innerHTML=rounds.map(r=>{
     const h=r.h,p=r.prediction,m=r.monitor,lock=m?.lock,flip=m?.flips?.at(-1),f=fresh()&&r.venue===venue?forecasts[h]:null,last=state.history.find(x=>x.mode==='fixed'&&x.h===h);
@@ -579,7 +580,7 @@ function draw(){
   const ctx=canvas.getContext('2d');if(!ctx)return;ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);
   const data=candles.slice(-Number($('range').value)).filter(validC);
   status('chartStatus',data.length?data.length+' one-minute '+venue+' candles · '+(fresh()?'live':'last available (stale)'):'Waiting for real candles; no simulated prices.');
-  const now=Date.now(),active=Markets.active(now).map(s=>marketState.rounds[s.id]||(provisionalTargets.has(s.id)?{...s,...provisionalTargets.get(s.id),provisional:true}:null)).filter(r=>r&&Number.isFinite(r.entry)).map(r=>({...r,price:Number.isFinite(chartCorrections[r.id])?chartCorrections[r.id]:r.entry,start:r.time}));
+  const now=Date.now(),active=Markets.active(now).filter(s=>s.market==='Polymarket'&&s.h===15).map(s=>marketState.rounds[s.id]||(provisionalTargets.has(s.id)?{...s,...provisionalTargets.get(s.id),provisional:true}:null)).filter(r=>r&&Number.isFinite(r.entry)).map(r=>({...r,price:Number.isFinite(chartCorrections[r.id])?chartCorrections[r.id]:r.entry,start:r.time}));
   if(!data.length){
     // Show published targets even when the separate spot-candle feed is blocked.
     // Do not invent candlesticks or a current BTC price.
@@ -594,7 +595,7 @@ function draw(){
       }
     }return;
   }
-  const activeIds=new Set(active.map(r=>r.id)),histories=marketState.history.filter(p=>!activeIds.has(p.id)&&p.target>=data[0].time&&p.time<=data.at(-1).time&&Number.isFinite(p.entry));
+  const activeIds=new Set(active.map(r=>r.id)),histories=marketState.history.filter(p=>p.market==='Polymarket'&&p.h===15&&!activeIds.has(p.id)&&p.target>=data[0].time&&p.time<=data.at(-1).time&&Number.isFinite(p.entry));
   const lineValues=[...active.map(x=>x.price),...histories.map(x=>x.entry)];
   const l=8,r=w-77,top=12,b=h-24,hi=Math.max(...data.map(c=>c.high),price||0,...lineValues),lo=Math.min(...data.map(c=>c.low),price||Infinity,...lineValues),pad=Math.max((hi-lo)*.08,.01),min=lo-pad,max=hi+pad,y=p=>b-(p-min)/(max-min)*(b-top);
   ctx.font='10px system-ui';ctx.fillStyle='#9caabd';ctx.strokeStyle='#29384b';
@@ -608,7 +609,7 @@ function draw(){
     ctx.beginPath();ctx.moveTo(xAt(from),y(value));ctx.lineTo(xAt(to),y(value));ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;ctx.lineWidth=1;
   }
   for(const p of histories)drawTarget(p.market,p.h,p.entry,p.time,p.target,false);
-  for(const h of [15,5])for(const target of active.filter(r=>r.h===h)){
+  for(const h of [15])for(const target of active.filter(r=>r.h===h)){
     // Display active price levels across the chart for readability, even on
     // the first minute of a new round. A dot marks the true opening boundary.
     drawTarget(target.market,h,target.price,start,end+M,true);
