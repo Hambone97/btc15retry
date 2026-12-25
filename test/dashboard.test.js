@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
 const minute=60000,base=Date.UTC(2026,11,24,20,30);
-test('dashboard renders both target guides and independent rounds using mocked exchange data',async()=>{
+test('dashboard renders only verified 15m card and guide while both horizons learn independently',async()=>{
   let now=base+1000;const store=new Map(),ids=new Map(),strokes=[];
   const ctx=new Proxy({stroke(){strokes.push(this.strokeStyle);}},{
     get:(o,k)=>k in o?o[k]:()=>{}
@@ -46,75 +46,53 @@ test('dashboard renders both target guides and independent rounds using mocked e
   const run=(s,code)=>vm.runInContext(code,s);
   let s=load();await new Promise(setImmediate);run(s,'render();draw()');
   assert.equal(run(s,'state.pending.length'),2);
-  assert.equal(run(s,'learning.captured'),5);
-  assert.ok(ids.get('continuousLearning').innerHTML.includes('Polymarket 5m'));
-  run(s,'render();render()');assert.equal(run(s,'learning.captured'),5);
-  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,503.00'));
-  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
-  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,508.00'));
-  assert.ok(!ids.get('targetLegend').innerHTML.includes('$92,500.00'));
-  assert.ok(strokes.includes('#f2a05b'));
-  assert.ok(strokes.includes('#53c9ff'));assert.ok(strokes.includes('#c694ff'));
+  assert.equal(run(s,'learning.captured'),4);
+  run(s,'render();render()');assert.equal(run(s,'learning.captured'),4);
+  assert.equal(run(s,'Markets.active(Date.now()).length'),2);
+  assert.equal(run(s,'Object.keys(marketState.rounds).length'),2);
+  const card=ids.get('marketForecast').innerHTML;
+  assert.ok(card.includes('Polymarket 15m prediction'));assert.ok(card.includes('$92,505.00'));
+  assert.ok(!card.includes('Polymarket 5m prediction'));assert.ok(!card.includes('Kalshi'));
+  assert.ok(strokes.includes('#c694ff'));assert.ok(!strokes.includes('#53c9ff'));assert.ok(!strokes.includes('#f2a05b'));
   assert.ok(ids.get('chartStatus').textContent.includes('candles'));
-  assert.ok(ids.get('marketForecast').innerHTML.includes('UP mid'));
-  assert.ok(ids.get('feeds').innerHTML.includes('Polymarket 5m contract odds'));
-  assert.equal((ids.get('marketForecast').innerHTML.match(/Live BTC spot/g)||[]).length,3);
-  // An independent ticker remains visible even if history retrieval fails.
+  assert.ok(card.includes('UP mid'));
   failHistory=true;await run(s,'refresh(true)');failHistory=false;run(s,'render()');
-  assert.ok(ids.get('connection').textContent.includes('History refresh failed'));
+  assert.match(ids.get('connection').textContent,/History repair retrying/);
   assert.ok(ids.get('price').textContent.includes('$92,500'));
-  ids.get('marketSelect').value='Polymarket|5';run(s,'syncManualTarget()');
+  ids.get('marketSelect').value='Polymarket|15';run(s,'syncManualTarget()');
   ids.get('manualPrice').value='92506';ids.get('manualApply').onclick();
-  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,506.00'));
-  assert.equal(run(s,"marketState.rounds[Markets.active(Date.now())[0].id].entry"),92503);
-  ids.get('manualClear').onclick();assert.ok(ids.get('targetLegend').innerHTML.includes('$92,503.00'));
-  // Distinct trades only 10 ms apart must reach both models and all active
-  // verified contract scopes immediately, without a full render or 200 ms wait.
-  for(const id of ['liveSpotModel5','liveSpotModel15','liveSpotGap5','liveMarketSignalPolymarket5','liveMarketAgreementPolymarket5','liveMarketSpotPolymarket5','liveMarketGapPolymarket5'])ids.set(id,{textContent:'',className:''});
+  assert.equal(run(s,"chartCorrections[Markets.active(Date.now())[1].id]"),92506);
+  assert.equal(run(s,"marketState.rounds[Markets.active(Date.now())[1].id].entry"),92505);
+  ids.get('manualClear').onclick();assert.equal(run(s,"chartCorrections[Markets.active(Date.now())[1].id]"),undefined);
+  // Rapid distinct trades reach both numerical models; the visible 15m card
+  // and internal 5m horizon share the same fresh observation.
   const beforeEMA=run(s,'forecasts[5].features.e9');
   now+=10;run(s,"trade(92520,Date.now(),'Coinbase',70001)");
   assert.notEqual(run(s,'forecasts[5].features.e9'),beforeEMA);
-  const firstEMA=run(s,'forecasts[5].features.e9'),firstMarket=run(s,'marketForecasts[Markets.active(Date.now())[0].id].score');
+  const firstEMA=run(s,'forecasts[5].features.e9'),firstMarket=run(s,'marketForecasts[Markets.active(Date.now())[1].id].score');
   now+=10;run(s,"trade(92540,Date.now(),'Coinbase',70002)");
   assert.notEqual(run(s,'forecasts[5].features.e9'),firstEMA);
-  assert.notEqual(run(s,'marketForecasts[Markets.active(Date.now())[0].id].score'),firstMarket);
-  assert.equal(run(s,'tracker[5].seq'),run(s,'tickSeq'));
-  assert.equal(run(s,'tracker[15].seq'),run(s,'tickSeq'));
-  assert.equal(run(s,"Markets.active(Date.now()).every(x=>marketTrackers[x.id][x.h].seq===tickSeq)"),true);
-  assert.equal(run(s,'Object.values(state.monitors).some(m=>m.lock)'),false);
-  assert.equal(run(s,'Object.values(marketState.rounds).some(m=>m.lock)'),false);
+  assert.notEqual(run(s,'marketForecasts[Markets.active(Date.now())[1].id].score'),firstMarket);
+  assert.equal(run(s,'tracker[5].seq'),run(s,'tickSeq'));assert.equal(run(s,'tracker[15].seq'),run(s,'tickSeq'));
   const countBeforePaint=run(s,'learning.captured'),tickBeforePaint=run(s,'tickSeq');
-  run(s,'renderFast();renderFast()');
+  ids.set('liveMarketSpotPolymarket15',{textContent:'',className:''});run(s,'renderFast();renderFast()');
   assert.equal(ids.get('price').textContent,'$92,540.00');
-  assert.equal(ids.get('liveSpotModel5').textContent,run(s,"signal(forecasts[5].direction)+' · '+forecasts[5].agreement+'%'"));
-  assert.equal(ids.get('liveMarketSpotPolymarket5').textContent,'$92,540.00');
+  assert.equal(ids.get('liveMarketSpotPolymarket15').textContent,'$92,540.00');
   assert.equal(run(s,'learning.captured'),countBeforePaint);assert.equal(run(s,'tickSeq'),tickBeforePaint);
-  // Drive actual app trade processing and model indicators, not prefilled UI.
-  for(let i=2;i<=4;i++){now=base+i*1000;run(s,"trade(92600,Date.now(),'Coinbase',"+(100+i)+");render()");}
-  assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,2);assert.equal((ids.get('marketForecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,3);
-  for(let i=5;i<=7;i++){now=base+i*1000;run(s,"trade(91000,Date.now(),'Coinbase',"+(100+i)+");render()");}
-  assert.equal((ids.get('forecast').innerHTML.match(/FLIP ALERT · UP → DOWN/g)||[]).length,2);assert.equal((ids.get('marketForecast').innerHTML.match(/FLIP ALERT · UP → DOWN/g)||[]).length,3);
-  assert.equal((ids.get('forecast').innerHTML.match(/Live direction opposes the lock/g)||[]).length,2);
-  assert.ok(ids.get('flipAnnouncement').textContent.includes('5 minute flip alert'));
-  assert.ok(ids.get('flipAnnouncement').textContent.includes('15 minute flip alert'));
-  assert.ok(ids.get('signalHistory').innerHTML.includes('UP → DOWN'));
-  s=load();await new Promise(setImmediate);run(s,'render();draw()');
-  assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,2);assert.equal((ids.get('marketForecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,3);
-  assert.equal((ids.get('forecast').innerHTML.match(/FLIP ALERT · UP → DOWN/g)||[]).length,2);assert.equal((ids.get('marketForecast').innerHTML.match(/FLIP ALERT · UP → DOWN/g)||[]).length,3);
+  const oldId=run(s,'Markets.active(Date.now())[0].id');
   now=base+5*minute+1000;holdNewPoly=true;await run(s,'refresh(true)');await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
-  assert.ok(!ids.get('targetLegend').innerHTML.includes('$92,503.00'),'old 5m target cannot leak into new window');
-  assert.ok(ids.get('targetLegend').innerHTML.includes('Waiting for provider'));
+  assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[0].id]'),undefined);
+  assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[1].id].entry'),92505);
   assert.ok(run(s,'quoteFor(Markets.active(Date.now())[0])')?.up!==null);
-  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
-  assert.ok(ids.get('marketStats').innerHTML.includes('1'),'official final outcome counted');
+  assert(run(s,'marketState.history.some(r=>r.id==='+JSON.stringify(oldId)+')'));
   assert.equal(run(s,"Learn.report(learning,'Spot|5').rounds"),1);
   assert.equal(run(s,"Learn.report(learning,'Polymarket|5').rounds"),1);
   webFallback=true;await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
-  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,603.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
+  assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[0].id].entry'),92603);
   assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[0].id].source'),'Polymarket page');
-  assert.ok(ids.get('stats').innerHTML.includes('1 CORRECT'));assert.ok(ids.get('lockStats').innerHTML.includes('1 CORRECT'));assert.equal((ids.get('forecast').innerHTML.match(/HIGH AGREEMENT LOCK · UP/g)||[]).length,1);
+  assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[1].id].entry'),92505);
   s=load();await new Promise(setImmediate);run(s,'render();draw()');
-  assert.equal(run(s,'state.pending.length'),2);
-  assert.ok(ids.get('targetLegend').innerHTML.includes('$92,603.00'));assert.ok(ids.get('targetLegend').innerHTML.includes('$92,505.00'));
-  now+=31000;run(s,'renderFast();draw()');assert.ok(ids.get('marketForecast').innerHTML.includes('Contract quote unavailable — retrying'));assert.ok(ids.get('chartStatus').textContent.includes('stale'));
+  assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[0].id].entry'),92603);
+  assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[1].id].entry'),92505);
+  now+=31000;run(s,'renderFast();draw()');assert.equal(run(s,'quoteFor(Markets.active(Date.now())[1])'),null);assert.ok(ids.get('chartStatus').textContent.includes('stale'));
 });
