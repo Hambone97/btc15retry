@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),Model=require('./model'),L
 module.exports=function startResearch({directory,publish,benchmark,fetchJson}){
  fs.mkdirSync(directory,{recursive:true,mode:0o700});const file=path.join(directory,'btc-research-v1.json');
  let saved={};try{saved=JSON.parse(fs.readFileSync(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
- let market=Markets.restore(saved.market),quality=Quality.restore(saved.quality),cache=Quality.build(quality),model=Model.init(),candles=[],lastSeed=0,latest=null,busy=false,requests=new Map(),lastSaved=0;
+ let market=Markets.restore(saved.market),quality=Quality.restore(saved.quality),cache=Quality.build(quality),model=Model.init(),candles=[],lastSeed=0,latest=null,busy=false,requests=new Map(),lastSaved=0,lastCheckpointAt=Math.max(0,...Object.values(quality.pending).flatMap(r=>r.points.map(p=>p.at)),...quality.history.flatMap(r=>r.points.map(p=>p.at)));
  const write=()=>{const temp=file+'.tmp';fs.writeFileSync(temp,JSON.stringify({market,quality}),{mode:0o600});fs.renameSync(temp,file);lastSaved=Date.now();};
  async function poll(){
   if(busy)return;busy=true;const now=Date.now();let changed=false;
@@ -35,11 +35,11 @@ module.exports=function startResearch({directory,publish,benchmark,fetchJson}){
      const capturedAt=Date.now(),bench=row.benchmarkKind==='chainlink-twap60'?benchmark():null;
      // If fetching the book made the underlying spot observation stale, skip the checkpoint.
      const e=capturedAt-at>5000||capturedAt>=row.target-10000?null:Quality.evaluate(cache,row,base,prepared,{quote,benchmark:bench},capturedAt);
-     if(e&&Quality.capture(quality,row,e,capturedAt))changed=true;
+     if(e&&Quality.capture(quality,row,e,capturedAt)){changed=true;lastCheckpointAt=capturedAt;}
     }
    }
    if(changed||now-lastSaved>60000)write();
-   publish({status:'Live research',rounds:cache.rounds,pending:Object.keys(quality.pending).length,receivedAt:Date.now()});
+   publish({status:'Live research',rounds:cache.rounds,pending:Object.keys(quality.pending).length,lastCheckpointAt,receivedAt:Date.now()});
   }catch{try{if(changed)write();}catch{}publish({status:'Research data unavailable',rounds:cache.rounds,receivedAt:Date.now()});}
   finally{busy=false;}
  }
