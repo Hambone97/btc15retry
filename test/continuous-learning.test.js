@@ -63,7 +63,7 @@ test('pending checkpoints survive refresh; neutral, expiry and official settleme
   assert.equal(L.report(s,next.scope).rounds,1);
 });
 test('features require contiguous data; actual volume, cross-horizon and valid order books contribute; unsupported Kalshi 5m is not learned',()=>{
-  const s=L.init(),context={otherScore:-.5,entry:90000,remaining:M,span:5*M,now:t,polymarket:{kind:'book',up:.7,upBid:.69,upAsk:.71},kalshi:{kind:'snapshot',up:.9}};
+  const s=L.init(),context={otherScore:-.5,entry:90000,remaining:M,span:5*M,now:t,polymarket:{kind:'book',up:.7,upBid:.69,upAsk:.71,at:t},kalshi:{kind:'snapshot',up:.9}};
   const v=L.vector(candles,90010,base,context);
   assert.equal(v.x.length,29);assert.ok(v.x.every(x=>Number.isFinite(x)&&Math.abs(x)<=1));
   const f=name=>v.x[L.FEATURES.indexOf(name)];
