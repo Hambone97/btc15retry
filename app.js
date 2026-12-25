@@ -39,9 +39,9 @@ function ingestTargets(items){
         const old=providerBenchmarks.get(item.id);if(!old||d.benchmarkAt>=old.at)providerBenchmarks.set(item.id,{price:d.benchmarkPrice,at:d.benchmarkAt});
       }
     }
-    if(item.error){if(!marketState.rounds[item.id])marketStatus[item.id]='Provider request failed — retrying';}
+    if(item.error){if(!marketState.rounds[item.id])marketStatus[item.id]='Provider request failed: '+(item.detail||'unknown error');}
     else if(d?.entry)marketStatus[item.id]='Official target received';
-    else if(!marketState.rounds[item.id])marketStatus[item.id]=provisionalTargets.has(item.id)?'Boundary reference — awaiting verification':'Waiting for provider to publish target — retrying';
+    else if(!marketState.rounds[item.id])marketStatus[item.id]=provisionalTargets.has(item.id)?'Boundary reference — awaiting verification':(item.data?.diagnostic||'Waiting for provider to publish target — retrying');
     changed=Markets.ingest(marketState,d,now)||changed;
     if(marketState.rounds[item.id]?.entry&&!marketState.rounds[item.id]?.manual&&provisionalTargets.delete(item.id))dirty=true;
   }
@@ -125,7 +125,7 @@ async function refreshMarketTargets(force=false){
   await Promise.all(due.map(async r=>{
     const token=marketRequests.get(r.id),emit=data=>{if(marketRequests.get(r.id)===token){ingestTargets([{id:r.id,data}]);refreshMarketBooks();}};
     try{emit(await Markets.fetchTarget(r,json,Date.now(),emit));}
-    catch{if(marketRequests.get(r.id)===token)ingestTargets([{id:r.id,error:true}]);}
+    catch(e){if(marketRequests.get(r.id)===token)ingestTargets([{id:r.id,error:true,detail:String(e?.message||e)}]);}
     finally{if(marketRequests.get(r.id)===token)marketRequests.delete(r.id);}
   }));
 }
