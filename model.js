@@ -9,6 +9,21 @@
   const sign=(x,t=0)=>x>t?1:x< -t?-1:0;
   const emptyStats=()=>({correct:0,incorrect:0,neutral:0,expired:0});
   const init=()=>({version:7,monitors:{},signalHistory:[],lockStats:Object.fromEntries(H.map(h=>[h,emptyStats()])),models:Object.fromEntries(H.map(h=>[h,{weights:Object.fromEntries(keys.map(k=>[k,k==='rsi'?.7:1])),observations:Object.fromEntries(keys.map(k=>[k,{right:0,wrong:0}])),stats:{correct:0,incorrect:0,neutral:0,expired:0},patterns:{}}])),pending:[],history:[],last:{}});
+  // Use precisely the 60 exchange-minute slots ending at the accepted tick.
+  // Do not treat an extra (newer) REST candle or a count of 60 as continuity.
+  function liveWindow(candles,eventTime){
+    if(!Number.isFinite(eventTime)||eventTime<=0)return {rows:null,missing:[],end:null};
+    const end=Math.floor(eventTime/M)*M,start=end-59*M;
+    // Hot path: the common contiguous case requires no map allocation.
+    let i=candles.length-1;while(i>=0&&candles[i].time>end)i--;
+    if(i>=59&&candles[i].time===end){
+      const rows=candles.slice(i-59,i+1);
+      if(rows.every((c,j)=>c.time===start+j*M&&Number.isFinite(c.close)&&c.close>0))return {rows,missing:[],end};
+    }
+    const byTime=new Map(candles.filter(c=>Number.isFinite(c.close)&&c.close>0).map(c=>[c.time,c])),missing=[],rows=[];
+    for(let t=start;t<=end;t+=M){const c=byTime.get(t);if(c)rows.push(c);else missing.push(t);}
+    return {rows:missing.length?null:rows,missing,end};
+  }
   function emaSeries(v,p){const k=2/(p+1),s=[v[0]];for(let i=1;i<v.length;i++)s.push(v[i]*k+s[i-1]*(1-k));return s;}
   // The two horizons share an identical 60-candle indicator history. Preserve
   // the exact calculation order; derive only the horizon-specific momentum twice.
@@ -171,7 +186,7 @@
     // extra price-buffer/core-vote/hold-time conditions. Spot research keeps
     // its original, separate high-agreement confirmation rule.
     const marketMode=options.officialMarket===true,estimate=options.directionalEstimate;
-    const verified=!m.manual&&Number.isFinite(m.verifiedAt)&&m.verifiedAt>0&&m.verifiedAt<=obs.now&&Number.isFinite(m.entry)&&m.entry>0;
+    const verified=!m.manual&&Number.isFinite(m.verifiedAt)&&m.verifiedAt>0&&m.verifiedAt<=obs.receivedAt&&m.verifiedAt<=obs.now&&Number.isFinite(m.entry)&&m.entry>0;
     const qualifies=marketMode
       ? !m.lock&&verified&&direction===forecast.direction&&!!direction&&Number.isFinite(estimate)&&estimate>=MARKET_LOCK_PROBABILITY&&estimate<=1&&m.target-obs.now>=LOCK_MIN_LEFT
       : !m.lock&&direction&&Math.abs(score)>=LOCK_SCORE&&core>=3&&direction*(obs.price-m.entry)>=buffer&&m.target-obs.now>=LOCK_MIN_LEFT;
@@ -225,6 +240,6 @@
     }
     state.pending=remaining;state.history=state.history.slice(0,1000);return changed;
   }
-  return {init,migrate,features,predict,predictPair,featuresPair,scorePair,createRound,resolveRounds,ensureMonitor,observeRound,resolveMonitors,roundStart,roundContext,closeAt,ROUND_GRACE,LOCK_SCORE,MARKET_LOCK_PROBABILITY,FLIP_SCORE,CONFIRM_TICKS,CONFIRM_MS,LOCK_MIN_LEFT,keys,H};
+  return {init,migrate,liveWindow,features,predict,predictPair,featuresPair,scorePair,createRound,resolveRounds,ensureMonitor,observeRound,resolveMonitors,roundStart,roundContext,closeAt,ROUND_GRACE,LOCK_SCORE,MARKET_LOCK_PROBABILITY,FLIP_SCORE,CONFIRM_TICKS,CONFIRM_MS,LOCK_MIN_LEFT,keys,H};
 });
 
