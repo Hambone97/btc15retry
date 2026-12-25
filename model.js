@@ -12,10 +12,17 @@
   function emaSeries(v,p){const k=2/(p+1),s=[v[0]];for(let i=1;i<v.length;i++)s.push(v[i]*k+s[i-1]*(1-k));return s;}
   // The two horizons share an identical 60-candle indicator history. Preserve
   // the exact calculation order; derive only the horizon-specific momentum twice.
+  let emaCache=null;
   function sharedFeatures(candles,price){
     const v=candles.map(c=>c.close);if(!Number.isFinite(price)||price<=0||v.length<60||v.some(x=>!Number.isFinite(x)||x<=0))return null;
     v[v.length-1]=price;
-    const e9=emaSeries(v,9).at(-1),e21=emaSeries(v,21).at(-1),e12=emaSeries(v,12),e26=emaSeries(v,26),line=e12.map((x,i)=>x-e26[i]),macd=line.at(-1),hist=macd-emaSeries(line,9).at(-1);
+    const prefix=v.slice(0,-1);
+    if(!emaCache||emaCache.prefix.length!==prefix.length||prefix.some((x,i)=>x!==emaCache.prefix[i])){
+      const e12=emaSeries(prefix,12),e26=emaSeries(prefix,26),line=e12.map((x,i)=>x-e26[i]);
+      emaCache={prefix,e9:emaSeries(prefix,9).at(-1),e21:emaSeries(prefix,21).at(-1),e12:e12.at(-1),e26:e26.at(-1),signal:emaSeries(line,9).at(-1)};
+    }
+    const step=(prior,next,p)=>next*(2/(p+1))+prior*(1-2/(p+1));
+    const e9=step(emaCache.e9,price,9),e21=step(emaCache.e21,price,21),macd=step(emaCache.e12,price,12)-step(emaCache.e26,price,26),hist=macd-step(emaCache.signal,macd,9);
     let gain=0,loss=0;for(let i=v.length-14;i<v.length;i++){const d=v[i]-v[i-1];gain+=Math.max(d,0);loss+=Math.max(-d,0);}
     const rsi=gain===0&&loss===0?50:loss===0?100:100-100/(1+gain/loss);
     const meanMove=v.slice(-16).slice(1).reduce((sum,x,i)=>sum+Math.abs(x-v[v.length-16+i]),0)/15;
@@ -38,6 +45,8 @@
     return {h,score,agreement:Math.round(Math.abs(score)*100),direction:sign(score,.22),factors,pattern,features:f};
   }
   function predict(state,h,candles,price,extra={}){return scoreFeatures(state,h,features(candles,price,h),extra);}
+  function featuresPair(candles,price){const shared=sharedFeatures(candles,price);return Object.fromEntries(H.map(h=>[h,horizonFeatures(shared,h)]));}
+  function scorePair(state,pair,extras={}){return Object.fromEntries(H.map(h=>[h,scoreFeatures(state,h,pair[h],extras[h])]));}
   function predictPair(state,candles,price,extras={}){
     const shared=sharedFeatures(candles,price);
     return Object.fromEntries(H.map(h=>[h,scoreFeatures(state,h,horizonFeatures(shared,h),extras[h])]));
@@ -169,7 +178,7 @@
     const lockReady=marketMode?qualifies:sustain('lock',qualifies?direction:0);
     if(lockReady){
       m.lock={direction,at:obs.now,eventTime:obs.eventTime,price:obs.price,entry:m.entry,agreement:Math.round(Math.abs(score)*100),score,core,buffer:marketMode?0:buffer,result:'PENDING'};
-      if(marketMode){m.lock.estimatedProbability=estimate;m.lock.lockPolicy='first-71-estimate';}
+      if(marketMode){m.lock.estimatedProbability=estimate;m.lock.lockPolicy='first-71-estimate';m.lock.calibrated=options.calibrated===true;}
       changed=true;t.lock=null;
     }
     return changed;
@@ -216,5 +225,6 @@
     }
     state.pending=remaining;state.history=state.history.slice(0,1000);return changed;
   }
-  return {init,migrate,features,predict,predictPair,createRound,resolveRounds,ensureMonitor,observeRound,resolveMonitors,roundStart,roundContext,closeAt,ROUND_GRACE,LOCK_SCORE,MARKET_LOCK_PROBABILITY,FLIP_SCORE,CONFIRM_TICKS,CONFIRM_MS,LOCK_MIN_LEFT,keys,H};
+  return {init,migrate,features,predict,predictPair,featuresPair,scorePair,createRound,resolveRounds,ensureMonitor,observeRound,resolveMonitors,roundStart,roundContext,closeAt,ROUND_GRACE,LOCK_SCORE,MARKET_LOCK_PROBABILITY,FLIP_SCORE,CONFIRM_TICKS,CONFIRM_MS,LOCK_MIN_LEFT,keys,H};
 });
+
