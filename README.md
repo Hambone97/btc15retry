@@ -1,5 +1,18 @@
 # BTC Adaptive Predictor
 
+## 15-minute research engine upgrade (v26)
+
+The user-facing outcome counters, chart, AI reading, and first eligible 71% lock remain on the 15-minute dashboard. Five-minute data still provides internal context. This is a research predictor, not an order-execution service.
+
+- The prediction worker performs pure feature generation, coalesces queued high-rate ticks, and falls back to the current main-thread computation if the worker is unavailable, late, or its snapshot is stale. Cached closed-candle EMA prefixes retain exactly the same calculations. The display refreshes at 250 ms and no longer builds the removed diagnostic tables on every render. The small calc p95 label reports measured model computation durations, not full network latency.
+- Timestamp-checked Kraken and Binance US USD-trade streams supplement Coinbase where reachable; REST trades are fallback only. Public Polymarket order-book snapshots provide book depth, usable only while fresh. Market midpoint, trend, momentum, reversal, target gap, cross-exchange basis, book imbalance, volume, and authenticated benchmark are independent shadow candidates. No claim is made that every source is reachable or that more inputs improve accuracy.
+- The v26 challenger and calibration record at most one prediction per each of three phases of a verified 15-minute round. Predictions are frozen before settlement. Official outcomes are matched by market ID, target, and verified opening reference. Distinct historical rounds, both directions, Brier-score improvement, and non-degraded directional hit rate are required before a challenger or calibrator may influence live signals (minimum 80 evaluation rounds in a phase, plus 35 prior selected-probability observations within its bin for calibration). These are minimum evidence gates, not guarantees or proof of profitability. Until a gate passes, the 71% lock uses the clearly labeled existing uncalibrated estimate. Keep historical opening forecast correctness and lock correctness separate. All browser state is retained locally.
+- The optional private backend may connect to the authenticated Chainlink 60-second BTC/USD TWAP stream documented at https://docs.polymarket.com/market-data/realtime-data. Only a matching Gamma market resolution source activates it as a model feature; never infer settlement from a spot feed. Set the CLOB credentials and Chainlink API key in the hosting provider's private environment settings, not GitHub, browser JavaScript, or chat. Access/entitlement is required. Public market-page benchmark remains labeled separately if available. The backend does not execute trades.
+- For independent always-on shadow research, deploy the existing Node server with ENABLE_BACKGROUND_RESEARCH=true, a private DASHBOARD_TOKEN, and RESEARCH_DATA_DIR pointing to an attached **persistent** private disk. The service collects its own target/spot snapshots and verified outcomes regardless of browser activity. Its results are separate from browser model training, to avoid mixing incompatible forecast cohorts; a connected browser shows the server's research-round count when available. Server collection is a 5-second polling research process, not a high-frequency signal execution system; hosting and network availability determine uptime. It saves completed research state atomically on disk. If the server is not deployed, collection is browser-only.
+- Open the small Optional private data backend section at the bottom of the dashboard to connect an HTTPS server using its private token. No secret is saved to the repository. Access is not automatically configured.
+- Test: `node --test forecast-quality.test.js` verifies causality, duplicate protection, exclusion of mismatched outcomes, validation gates, stale inputs, worker split, and exact EMA calculation. Live feed credentials, provider latencies, and future real-world predictive accuracy must be validated separately.
+
+
 Mobile-friendly research dashboard with 5-minute and 15-minute clock-aligned BTC/USD forecasts, fixed price-to-beat target lines, a responsive one-minute candlestick chart, Eastern clock, separate learning models, pattern tracking and persistent correct/incorrect/neutral/expired results.
 
 ## Open the website on your phone
@@ -141,3 +154,4 @@ machine-specific benchmark results, not exchange latency or a guarantee of
 performance on a phone. Actual data delivery and browser timers vary, and
 faster readings do not establish live accuracy; remain guided by verified
 forward outcome statistics.
+
