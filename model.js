@@ -4,7 +4,7 @@
   else root.BTCModel=api;
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  const M=60000, H=[5,15], ROUND_GRACE=20000, RECOVERY_MS=4*60*M, LOCK_SCORE=.80, FLIP_SCORE=.35, CONFIRM_MS=2000, CONFIRM_TICKS=3, MAX_GAP=7000, LOCK_MIN_LEFT=10000, keys=['ema','rsi','macd','momentum','kalshi','polymarket','spy'];
+  const M=60000, H=[5,15], ROUND_GRACE=20000, RECOVERY_MS=4*60*M, LOCK_SCORE=.80, MARKET_LOCK_PROBABILITY=.80, FLIP_SCORE=.35, CONFIRM_MS=2000, CONFIRM_TICKS=3, MAX_GAP=7000, LOCK_MIN_LEFT=10000, keys=['ema','rsi','macd','momentum','kalshi','polymarket','spy'];
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   const sign=(x,t=0)=>x>t?1:x< -t?-1:0;
   const emptyStats=()=>({correct:0,incorrect:0,neutral:0,expired:0});
@@ -126,7 +126,7 @@
   }
   // Track actual new BTC trades, not repeated UI redraws. Confirmation requires
   // both exchange-time and receipt-time persistence and resets after a gap.
-  function observeRound(state,h,tracker,forecast,obs){
+  function observeRound(state,h,tracker,forecast,obs,options={}){
     const m=state.monitors[h+'|'+roundStart(obs.now,h)];
     if(!m||!forecast||forecast.h!==h||!Number.isFinite(forecast.score)||!Number.isFinite(obs.price)||obs.price<=0||m.venue!==obs.venue||!Number.isFinite(obs.eventTime)||!Number.isFinite(obs.receivedAt)||obs.eventTime<m.time||obs.eventTime>=m.target||obs.receivedAt>=m.target||obs.receivedAt<m.time||obs.now-obs.eventTime>5000||obs.eventTime>obs.now+1000||obs.now-obs.receivedAt>5000||obs.receivedAt>obs.now||obs.now>=m.target||!Number.isFinite(obs.seq)){
       delete tracker[h];return false;
@@ -156,9 +156,20 @@
     const core=['ema','rsi','macd','momentum'].filter(k=>sign(forecast.factors?.[k]||0)===direction).length;
     const move=Number.isFinite(forecast.features?.meanMove)?Math.max(0,forecast.features.meanMove):0;
     const buffer=Math.max(m.entry*.0001,.5*move*Math.sqrt(Math.max(1,(m.target-obs.now)/M)));
-    const qualifies=!m.lock&&direction&&Math.abs(score)>=LOCK_SCORE&&core>=3&&direction*(obs.price-m.entry)>=buffer&&m.target-obs.now>=LOCK_MIN_LEFT;
-    if(sustain('lock',qualifies?direction:0)){
-      m.lock={direction,at:obs.now,eventTime:obs.eventTime,price:obs.price,entry:m.entry,agreement:Math.round(Math.abs(score)*100),score,core,buffer,result:'PENDING'};
+    // Official market locks use the existing score-derived directional
+    // probability estimate. It is not a calibrated probability of winning.
+    // Lock at the first eligible fresh observation rather than waiting for
+    // extra price-buffer/core-vote/hold-time conditions. Spot research keeps
+    // its original, separate high-agreement confirmation rule.
+    const marketMode=options.officialMarket===true,estimate=options.directionalEstimate;
+    const verified=!m.manual&&Number.isFinite(m.verifiedAt)&&m.verifiedAt>0&&m.verifiedAt<=obs.now&&Number.isFinite(m.entry)&&m.entry>0;
+    const qualifies=marketMode
+      ? !m.lock&&verified&&direction===forecast.direction&&!!direction&&Number.isFinite(estimate)&&estimate>=MARKET_LOCK_PROBABILITY&&estimate<=1&&m.target-obs.now>=LOCK_MIN_LEFT
+      : !m.lock&&direction&&Math.abs(score)>=LOCK_SCORE&&core>=3&&direction*(obs.price-m.entry)>=buffer&&m.target-obs.now>=LOCK_MIN_LEFT;
+    const lockReady=marketMode?qualifies:sustain('lock',qualifies?direction:0);
+    if(lockReady){
+      m.lock={direction,at:obs.now,eventTime:obs.eventTime,price:obs.price,entry:m.entry,agreement:Math.round(Math.abs(score)*100),score,core,buffer:marketMode?0:buffer,result:'PENDING'};
+      if(marketMode){m.lock.estimatedProbability=estimate;m.lock.lockPolicy='first-80-estimate';}
       changed=true;t.lock=null;
     }
     return changed;
@@ -205,5 +216,5 @@
     }
     state.pending=remaining;state.history=state.history.slice(0,1000);return changed;
   }
-  return {init,migrate,features,predict,predictPair,createRound,resolveRounds,ensureMonitor,observeRound,resolveMonitors,roundStart,roundContext,closeAt,ROUND_GRACE,LOCK_SCORE,FLIP_SCORE,CONFIRM_TICKS,CONFIRM_MS,LOCK_MIN_LEFT,keys,H};
+  return {init,migrate,features,predict,predictPair,createRound,resolveRounds,ensureMonitor,observeRound,resolveMonitors,roundStart,roundContext,closeAt,ROUND_GRACE,LOCK_SCORE,MARKET_LOCK_PROBABILITY,FLIP_SCORE,CONFIRM_TICKS,CONFIRM_MS,LOCK_MIN_LEFT,keys,H};
 });
