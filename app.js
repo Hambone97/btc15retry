@@ -134,6 +134,16 @@ function learningContext(h,entry,start,target,now,quotes){
   const q=quotes[h]||{};
   return {entry,remaining:target-now,span:target-start,otherScore:baseForecasts[h===5?15:5]?.score,polymarket:q.Polymarket,now};
 }
+// Convert the existing learned score to its internal probability estimate.
+// This mapping is not an independently calibrated real-world probability.
+function directionalEstimate(f){
+  if(!f||![1,-1].includes(f.direction)||!Number.isFinite(f.score)||Math.sign(f.score)!==f.direction)return null;
+  const up=Learn.baselineProbability(f.score);
+  return f.direction===1?up:1-up;
+}
+function estimateText(p){
+  return Number.isFinite(p)?(Math.floor((p+1e-12)*1000)/10).toFixed(1)+'%':'—';
+}
 function updateMarketPredictions(prepared,now,current,quotes){
   marketForecasts={};
   if(!alertFresh(now)){marketTrackers={};return;}
@@ -156,7 +166,7 @@ function updateMarketPredictions(prepared,now,current,quotes){
     changed=Markets.updatePrediction(r,f,obs)||changed;
     if(!r.venue||!f)continue;
     const tracker=marketTrackers[r.id]||(marketTrackers[r.id]={});
-    changed=Model.observeRound({monitors:{[r.h+'|'+r.time]:r}},r.h,tracker,f,obs)||changed;
+    changed=Model.observeRound({monitors:{[r.h+'|'+r.time]:r}},r.h,tracker,f,obs,{officialMarket:true,directionalEstimate:directionalEstimate(f)})||changed;
   }
   if(learned)saveLearning();
   if(changed){saveMarkets();dirty=true;liveStructureDirty=true;}
@@ -369,17 +379,18 @@ function marketReading(s,r,p,now){
 function marketCallout(s,r,f,now){
   const verified=!!(r&&!r.manual&&Number.isFinite(r.verifiedAt)&&r.verifiedAt>0&&r.verifiedAt<=now&&Number.isFinite(r.entry)&&r.entry>0);
   const live=alertFresh(now)&&(!r?.venue||r.venue===venue),lock=verified?r.lock:null,d=f?.direction;
-  const agreement=f&&Number.isFinite(f.agreement)?f.agreement+'% spot-model agreement · not win odds':'Waiting for model data';
-  let lockTitle='WATCHING',lockDetail='Needs ≥80% model agreement, 3 core indicators and sustained confirmation.',lockClass='hold';
+  const estimate=live?directionalEstimate(f):null;
+  const agreement=Number.isFinite(estimate)?estimateText(estimate)+' estimated '+dirName(d)+' (uncalibrated) · '+f.agreement+'% model agreement':f&&live?f.agreement+'% model agreement · no directional estimate':'Waiting for fresh model data';
+  let lockTitle='WATCHING',lockDetail='Locks on the first eligible tick at ≥80% model-estimated chance.',lockClass='hold';
   if(lock&&[1,-1].includes(lock.direction)){
     lockTitle='LOCKED '+dirName(lock.direction);lockClass=cls(lock.direction);
-    lockDetail=fmt(lock.at)+' · '+lock.agreement+'% agreement at lock';
+    lockDetail=fmt(lock.at)+' · '+(Number.isFinite(lock.estimatedProbability)?estimateText(lock.estimatedProbability)+' model estimate at lock (uncalibrated)':lock.agreement+'% agreement at legacy lock');
     if(!live)lockDetail+=' · Live alerts paused';
     else if(f&&d===-lock.direction)lockDetail+=' · Live reading now opposes lock';
   }else if(!verified){lockTitle='UNLOCKED';lockDetail='Waiting for a verified market target.';lockClass='muted';}
   else if(!live||!f){lockTitle='PAUSED';lockDetail='Waiting for fresh, complete market data.';lockClass='muted';}
   else if(s.target-now<10000){lockTitle='UNLOCKED';lockDetail='Round ending; no new lock.';}
-  else if(marketTrackers[r.id]?.[r.h]?.lock){lockTitle='CONFIRMING '+dirName(marketTrackers[r.id][r.h].lock.dir);lockDetail='Checking sustained direction and price separation.';}
+  else if(Number.isFinite(estimate)&&estimate>=Model.MARKET_LOCK_PROBABILITY){lockDetail='Threshold reached; awaiting next eligible fresh tick.';}
   let reading;
   if(!live)reading='Live signals paused — waiting for fresh same-venue trades.';
   else if(!f)reading='Waiting for a complete candle history before reading the model.';
