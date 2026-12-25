@@ -43,6 +43,18 @@ header #clock{font-size:13px}
 .ai-reading small{display:block;color:var(--muted);font-size:12px}
 .round-panel a{display:inline-block;margin-top:8px;font-size:12px}
 .round-panel,.round-panel *{animation:none!important;transition:none!important}
+/* Compact verified accuracy section; no diagnostic accordions. */
+.accuracy-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 14px}
+.accuracy-card{min-width:0;padding:12px;background:#101825;border:1px solid var(--line);border-radius:10px;font-size:13px}
+.accuracy-card strong{display:block;color:var(--text);font-size:28px;line-height:1.3;font-variant-numeric:tabular-nums}
+.accuracy-card small{display:block;line-height:1.4}
+.accuracy-lock-count{margin-top:9px;padding-top:8px;border-top:1px solid var(--line)}
+.accuracy-table{width:100%;min-width:0;border-collapse:collapse;table-layout:fixed;font-size:12px}
+.accuracy-table th,.accuracy-table td{text-align:left;padding:9px 4px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.accuracy-table th:first-child{width:37%}
+.accuracy-table td small{display:block;font-size:11px;line-height:1.4}
+.accuracy-result{display:block;font-weight:750;letter-spacing:.015em}
+#patternProgress{margin-top:10px;line-height:1.5;font-size:12px}
 footer{text-align:center;margin:10px 0 4px;font-size:12px}
 @media(max-width:620px){main{padding:12px}.market-grid{grid-template-columns:1fr;gap:0}.chart{height:265px}.panel{padding:14px}}
 </style>
@@ -71,6 +83,14 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 </section>
 <div id="marketFlipAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
 <div id="marketForecast" class="market-grid"></div>
+<section class="panel" aria-labelledby="accuracyHeading">
+  <h2 id="accuracyHeading">Prediction accuracy</h2>
+  <div class="accuracy-totals" id="accuracyTotals"></div>
+  <h2>Recent settled results</h2>
+  <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
+  <p class="muted">Verified provider results in retained browser history. Locks include prior thresholds. Pending, unverified, expired and invalidated calls are excluded.</p>
+  <p id="patternProgress" class="muted">Pattern learner is loading…</p>
+</section>
 <footer>Model signals are not guaranteed outcomes. No orders are executed by this predictor.</footer>
 
 <!-- Internal compatibility elements. Diagnostics and learning remain active,
@@ -92,11 +112,11 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
   <button id="connect" type="button">Connect</button><button id="refresh" type="button">Refresh</button><button id="reset" type="button">Reset</button><div id="backendStatus"></div>
 </div>
 </main>
-<script src="model.js?v=14"></script><script src="market-targets.js?v=16"></script><script src="continuous-learning.js?v=14"></script><script src="order-flow.js?v=1"></script>
+<script src="model.js?v=15"></script><script src="market-targets.js?v=16"></script><script src="continuous-learning.js?v=14"></script><script src="order-flow.js?v=1"></script>
 <script src="cross-exchange.js?v=1"></script>
 <script src="confidence-calibration.js?v=1"></script>
 <script src="historical-replay.js?v=1"></script>
 <script src="model-promotion.js?v=1"></script>
 <script src="mistake-analysis.js?v=1"></script>
 <script src="signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=3"></script><script src="app.js?v=22"></script></body></html>
+<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=1"></script><script src="app.js?v=23"></script></body></html>
