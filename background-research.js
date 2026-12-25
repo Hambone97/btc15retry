@@ -13,31 +13,48 @@ module.exports=function startResearch({directory,publish,benchmark,fetchJson}){
    const current=Markets.active(now).find(s=>s.market==='Polymarket'&&s.h===15);
    const pending=Object.values(market.rounds).filter(r=>r.target<=now).slice(0,4);
    changed=Markets.expire(market,now)||changed;
-   for(const slot of [current,...pending].filter(Boolean)){
-    if(now-(requests.get(slot.id)||0)<(slot.target<=now?15000:5000))continue;
+   const apply=(slot,d)=>{if(d?.quote&&slot.id===current?.id)latest={slot:slot.id,quote:d.quote};changed=Markets.ingest(market,d,Date.now())||changed;};
+   async function request(slot){
+    if(!slot||now-(requests.get(slot.id)||0)<(slot.target<=now?15000:5000))return;
     requests.set(slot.id,now);
-    try{const d=await Markets.fetchTarget(slot,fetchJson,Date.now());if(d?.quote&&slot===current)latest={slot:slot.id,quote:d.quote};changed=Markets.ingest(market,d,Date.now())||changed;}catch{}
+    try{apply(slot,await Markets.fetchTarget(slot,fetchJson,Date.now(),d=>apply(slot,d)));}catch{}
    }
+   // Settlement requests run independently of the active round and cannot
+   // serially delay sampling its predictor. Partial target replies applied immediately.
+   const settlements=Promise.allSettled(pending.map(request));
+   try{
+    await request(current);
+    if(Quality.resolve(quality,market.history,Date.now())){cache=Quality.build(quality);changed=true;}
+    const row=current&&market.rounds[current.id],t=Date.now();
+    if(row&&!row.manual&&t<row.target-10000){
+     const seed=t-lastSeed>=60000||!candles.length||!Model.liveWindow(candles,t).rows;
+     const history=seed?fetchJson('https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60').catch(()=>null):Promise.resolve(null);
+     const [tick,c]=await Promise.all([fetchJson('https://api.exchange.coinbase.com/products/BTC-USD/ticker'),history]);
+     if(Array.isArray(c)){
+      const byTime=new Map(candles.map(x=>[x.time,x]));
+      for(const v of c){const x={time:Number(v[0])*1000,low:Number(v[1]),high:Number(v[2]),open:Number(v[3]),close:Number(v[4]),volume:Number(v[5])};if(Number.isFinite(x.time)&&x.time%60000===0&&[x.open,x.high,x.low,x.close].every(Number.isFinite)&&x.low>0&&x.high>=Math.max(x.open,x.close)&&x.low<=Math.min(x.open,x.close))byTime.set(x.time,x);}
+      candles=[...byTime.values()].sort((a,b)=>a.time-b.time).slice(-61);lastSeed=Date.now();
+     }
+     const at=Date.parse(tick.time),spot=Number(tick.price),n=Date.now();
+     if(Number.isFinite(at)&&n-at>=0&&n-at<=5000&&at>=row.verifiedAt&&spot>0){
+      const minute=Math.floor(at/60000)*60000,last=candles.find(x=>x.time===minute);
+      if(last){last.high=Math.max(last.high,spot);last.low=Math.min(last.low,spot);last.close=spot;}
+      else{candles.push({time:minute,open:spot,high:spot,low:spot,close:spot});candles.sort((a,b)=>a.time-b.time);candles=candles.slice(-61);}
+      const live=Model.liveWindow(candles,at).rows;
+      if(live){
+       const prepared=Learn.prepare(live,spot),base=Markets.adjusted(Model.predict(model,15,live,spot),row,spot,n);
+       let quote=null;
+       const pending=quality.pending[row.id],phase=Quality.phase(row,n);
+       if(!pending?.points?.some(x=>x.phase===phase)&&latest?.slot===row.id&&latest.quote?.tokens){try{quote=await Markets.fetchPolyBooks(latest.quote.tokens,fetchJson,Date.now);}catch{}}
+       const capturedAt=Date.now(),bench=row.benchmarkKind==='chainlink-twap60'?benchmark():null;
+       const e=capturedAt-at>5000||capturedAt>=row.target-10000?null:Quality.evaluate(cache,row,base,prepared,{quote,benchmark:bench},capturedAt);
+       if(e&&Quality.capture(quality,row,e,capturedAt)){changed=true;lastCheckpointAt=capturedAt;}
+      }
+     }
+    }
+   }finally{await settlements;}
    for(const id of requests.keys())if(!market.rounds[id]&&id!==current?.id)requests.delete(id);
    if(Quality.resolve(quality,market.history,Date.now())){cache=Quality.build(quality);changed=true;}
-   const row=current&&market.rounds[current.id],t=Date.now();
-   if(row&&!row.manual&&t<row.target-10000){
-    if(t-lastSeed>=60000||!candles.length){
-     const c=await fetchJson('https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60');
-     if(Array.isArray(c)){candles=c.map(v=>({time:Number(v[0])*1000,low:Number(v[1]),high:Number(v[2]),open:Number(v[3]),close:Number(v[4]),volume:Number(v[5])})).sort((a,b)=>a.time-b.time).slice(-60);lastSeed=Date.now();}
-    }
-    const tick=await fetchJson('https://api.exchange.coinbase.com/products/BTC-USD/ticker'),at=Date.parse(tick.time),spot=Number(tick.price),n=Date.now();
-    if(Number.isFinite(at)&&n-at>=0&&n-at<=5000&&at>=row.verifiedAt&&spot>0&&candles.at(-1)?.time===Math.floor(at/60000)*60000){
-     const prepared=Learn.prepare(candles,spot),base=Markets.adjusted(Model.predict(model,15,candles,spot),row,spot,n);
-     let quote=null;
-     const pending=quality.pending[row.id],phase=Quality.phase(row,n);
-     if(!pending?.points?.some(x=>x.phase===phase)&&latest?.slot===row.id&&latest.quote?.tokens){try{quote=await Markets.fetchPolyBooks(latest.quote.tokens,fetchJson,Date.now);}catch{}}
-     const capturedAt=Date.now(),bench=row.benchmarkKind==='chainlink-twap60'?benchmark():null;
-     // If fetching the book made the underlying spot observation stale, skip the checkpoint.
-     const e=capturedAt-at>5000||capturedAt>=row.target-10000?null:Quality.evaluate(cache,row,base,prepared,{quote,benchmark:bench},capturedAt);
-     if(e&&Quality.capture(quality,row,e,capturedAt)){changed=true;lastCheckpointAt=capturedAt;}
-    }
-   }
    if(changed||now-lastSaved>60000)write();
    publish({status:'Live research',rounds:cache.rounds,pending:Object.keys(quality.pending).length,lastCheckpointAt,receivedAt:Date.now()});
   }catch{try{if(changed)write();}catch{}publish({status:'Research data unavailable',rounds:cache.rounds,receivedAt:Date.now()});}
