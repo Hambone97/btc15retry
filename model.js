@@ -4,7 +4,7 @@
   else root.BTCModel=api;
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  const M=60000, H=[5,15], ROUND_GRACE=20000, RECOVERY_MS=4*60*M, LOCK_SCORE=.80, MARKET_LOCK_PROBABILITY=.80, FLIP_SCORE=.35, CONFIRM_MS=2000, CONFIRM_TICKS=3, MAX_GAP=7000, LOCK_MIN_LEFT=10000, keys=['ema','rsi','macd','momentum','kalshi','polymarket','spy'];
+  const M=60000, H=[5,15], ROUND_GRACE=20000, RECOVERY_MS=4*60*M, LOCK_SCORE=.80, MARKET_LOCK_PROBABILITY=.71, FLIP_SCORE=.35, CONFIRM_MS=2000, CONFIRM_TICKS=3, MAX_GAP=7000, LOCK_MIN_LEFT=10000, keys=['ema','rsi','macd','momentum','kalshi','polymarket','spy'];
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   const sign=(x,t=0)=>x>t?1:x< -t?-1:0;
   const emptyStats=()=>({correct:0,incorrect:0,neutral:0,expired:0});
@@ -169,7 +169,7 @@
     const lockReady=marketMode?qualifies:sustain('lock',qualifies?direction:0);
     if(lockReady){
       m.lock={direction,at:obs.now,eventTime:obs.eventTime,price:obs.price,entry:m.entry,agreement:Math.round(Math.abs(score)*100),score,core,buffer:marketMode?0:buffer,result:'PENDING'};
-      if(marketMode){m.lock.estimatedProbability=estimate;m.lock.lockPolicy='first-80-estimate';}
+      if(marketMode){m.lock.estimatedProbability=estimate;m.lock.lockPolicy='first-71-estimate';}
       changed=true;t.lock=null;
     }
     return changed;
