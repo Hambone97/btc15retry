@@ -1,29 +1,90 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101621"><title>BTC Adaptive Predictor</title><link rel="stylesheet" href="style.css?v=12"><style>.compact-details{margin:8px 0;border:1px solid #293343;border-radius:10px;background:#151d29}.compact-details>summary{cursor:pointer;padding:12px 16px;color:#aebed0;font-size:14px;font-weight:600}.compact-details>.panel{margin:0;border:0;box-shadow:none}.compact-details:not([open])>summary{opacity:.85}.market-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.round-panel .target-price{font-size:clamp(24px,4vw,36px)}@media(max-width:650px){.market-grid{grid-template-columns:1fr!important}} .overview .right,#targetLegend,#targetSync,#chartStatus,.chart~p,.round-panel small:not(:first-of-type),.round-panel a,.round-panel .target-swatch{display:none!important}.round-panel .quote-pair small{display:block!important}.round-panel .row small{display:inline!important}.compact-details{display:none!important}.compact-details:has(#marketStats){display:block!important}.compact-details:has(#marketStats) .table,.compact-details:has(#marketStats) p{display:none!important}.round-panel{animation:none!important;transition:none!important}.round-panel *{animation:none!important;transition:none!important}</style></head>
-<body><main>
-<header><div><h1>BTC Adaptive Predictor</h1><p>5-minute and 15-minute Polymarket forecasts</p></div><div id="clock">--</div></header>
-
-<section class="panel overview"><div><small>BTC / USD</small><div class="price" id="price">—</div><div id="connection" class="muted">Connecting to market…</div></div><div class="right"><small>Feed age</small><b id="age">—</b><small id="latency">Exchange timestamp to browser: —</small><small id="processing">Processing time: —</small><small id="predictionProcessing">Full prediction calculation: —</small></div></section>
-<section class="panel"><div class="sectiontop"><h2>Live BTC candlesticks</h2><select id="range" aria-label="Chart range"><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option></select></div><div class="chart"><canvas id="chart" aria-label="BTC one-minute candlestick chart with fixed five-minute and fifteen-minute price-to-beat levels"></canvas></div><p class="muted" id="targetSync">Checking market targets automatically…</p><div id="targetLegend" class="target-legend" aria-label="Active round price targets"></div><p class="muted">Blue dashed = Polymarket 5m · Purple solid = Polymarket 15m · Yellow = live spot BTC. Lines use verified provider targets or clearly labeled provisional/user-entered values; candlesticks show spot exchange trades.</p><p id="chartStatus" class="muted">Waiting for real candles…</p></section>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#080e1c">
+<title>BTC Adaptive Predictor</title>
+<link rel="stylesheet" href="style.css?v=12">
+<style>
+/* Restore the original uncluttered navy card layout. */
+:root{--bg:#080e1c;--panel:#141e32;--line:#293650;--muted:#a0aec4;--text:#f1f5f9;--up:#24e3a0;--down:#ff647c;--hold:#facc15}
+[hidden]{display:none!important}
+main{max-width:780px;padding:16px}
+header{margin:8px 0 16px;text-align:center;justify-content:center;flex-direction:column;gap:5px}
+h1{font-size:25px;letter-spacing:-.5px}
+header p{margin:3px 0;font-size:13px}
+header #clock{font-size:13px}
+.panel{border-radius:16px;padding:16px;margin-bottom:12px}
+.overview{display:block}
+.overview .price{font-size:36px;margin:4px 0}
+.chart{height:300px}
+.chart-key{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;color:var(--muted);font-size:12px}
+.chart-key span{display:inline-flex;align-items:center;gap:5px}
+.chart-key i{display:inline-block;width:17px;border-top:2px solid}
+.chart-key .five{border-top-style:dashed;border-color:#53c9ff}
+.chart-key .fifteen{border-color:#c694ff}
+.chart-key .spot{border-top-style:dashed;border-color:#eac16b}
+.market-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.round-panel .sectiontop h2{margin:0;font-size:16px}
+.round-panel .target-price{font-size:clamp(23px,4vw,29px);overflow-wrap:anywhere}
+.round-panel .signal{font-size:30px}
+.round-panel .quote-pair>div{background:#1c2940;border-color:var(--line)}
+.round-panel small{overflow-wrap:anywhere}
+.round-panel .lock-watch{display:none}
+.round-panel .lock-watch:has(small:nth-of-type(2)){display:grid}
+.round-panel a{display:inline-block;margin-top:8px;font-size:12px}
+.round-panel,.round-panel *{animation:none!important;transition:none!important}
+footer{text-align:center;margin:10px 0 4px;font-size:12px}
+@media(max-width:620px){main{padding:12px}.market-grid{grid-template-columns:1fr;gap:0}.chart{height:265px}.panel{padding:14px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1>BTC Adaptive Predictor</h1><p>Live Polymarket predictions</p></div>
+  <div id="clock">—</div>
+</header>
+<section class="panel overview">
+  <small>LIVE BTC PRICE · USD</small>
+  <div class="price" id="price">—</div>
+  <div id="connection" class="muted">Connecting to market…</div>
+</section>
+<section class="panel">
+  <div class="sectiontop">
+    <h2>Live BTC candlesticks</h2>
+    <select id="range" aria-label="Chart range">
+      <option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option>
+    </select>
+  </div>
+  <div class="chart"><canvas id="chart" aria-label="Live BTC candlestick chart and market target levels"></canvas></div>
+  <div class="chart-key" aria-label="Chart line key"><span><i class="five"></i>5m target</span><span><i class="fifteen"></i>15m target</span><span><i class="spot"></i>BTC spot</span></div>
+  <p id="chartStatus" class="muted">Waiting for real candles…</p>
+</section>
 <div id="marketFlipAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
-<div class="market-grid" id="marketForecast"></div>
-<details class="compact-details"><summary>Graph target correction</summary><section class="panel"><p class="muted">Targets update automatically. If a provider is delayed, enter its displayed price for this round. If an official target already exists, the correction moves only the graph line; official predictions and results remain unchanged.</p><div class="manual-grid"><label>Contract<select id="marketSelect"><option value="Polymarket|5">Polymarket 5m</option><option value="Polymarket|15">Polymarket 15m</option></select></label><label>Displayed BTC target ($)<input id="manualPrice" type="number" inputmode="decimal" min="0.01" step="any" placeholder="Enter price to beat"></label></div><small id="manualWindow"></small><div class="actions"><button id="manualApply">Use this round's price</button><button id="manualClear" class="secondary">Clear correction</button></div><p class="muted" id="manualFeedback" role="status"></p></section></details>
-<details class="compact-details" open><summary>Official market prediction results</summary><section class="panel"><div class="feedgrid" id="marketStats"></div><p class="muted">Predictions use the provider's price to beat and spot-based technical signals. Only the respective provider's official settlement outcome scores each contract prediction or lock. A spot price is not the settlement benchmark. A same-boundary provider close may be displayed provisionally; it cannot establish an official prediction or result without a verified current target.</p><div class="table"><table><thead><tr><th>Contract</th><th>Target / official close</th><th>Prediction</th><th>Lock</th><th>Flips</th></tr></thead><tbody id="marketHistory"></tbody></table></div></section></details>
+<div id="marketForecast" class="market-grid"></div>
+<footer>Model signals are not guaranteed outcomes. No orders are executed by this predictor.</footer>
 
-<details class="compact-details"><summary>Advanced research and diagnostics</summary><div id="flipAnnouncement" class="sr-only" role="status" aria-live="polite"></div><details class="compact-details"><summary>Spot research forecasts</summary><div class="pair" id="forecast"></div></details>
-<details class="compact-details"><summary>Timeframe alignment</summary><section class="panel"><div id="alignment">Waiting for data</div><p class="muted">Compares the high-agreement locks when present; otherwise compares opening forecasts. Agreement is not a win probability.</p></section></details>
-<details class="compact-details"><summary>Market feeds</summary><section class="panel"><div id="feeds" class="feedgrid"></div><p class="muted">BTC candles use USD spot trades from one venue. Contract odds (cents), fixed price-to-beat targets (USD), and live spot price (USD) update separately. Order-book midpoint is not an executable price.</p></section></details>
-<details class="compact-details"><summary>Technical indicators</summary><section class="panel"><div id="indicators" class="feedgrid"></div></section></details>
-<details class="compact-details"><summary>Learning performance</summary><section class="panel"><div class="pair" id="stats"></div><p class="muted" id="storage">Local browser storage</p><p class="muted">Fixed-round accuracy excludes exact ties and unavailable closes. Prior rolling results are kept separately. Forecasts are correlated; accuracy is not profitability.</p></section></details>
-<details class="compact-details"><summary>Continuous adaptive learning</summary><section class="panel"><p id="shadowResearch" class="muted">Shadow model validation starting…</p><p id="continuousStatus" class="muted">Loading learning state…</p><div id="continuousLearning" class="learning-grid"></div><p class="muted">Up to 11 distinct fresh checkpoints per window; each settled round receives one total training weight. Hit rates are mean directional lean scores per resolved round (ties count half), not the recorded opening/lock accuracy. Score error (Brier-style, lower is better) uses internal score-derived probabilities, not calibrated odds. A challenger must outperform the original on recent resolved rounds before influencing live forecasts. Verified provider results only; unverified targets and late/missing data are excluded.</p></section></details><details class="compact-details"><summary>High-agreement lock performance</summary><section class="panel"><div class="pair" id="lockStats"></div><p class="muted">A lock is recorded once per round when ≥80% indicator agreement, at least three core indicator votes, a meaningful price-to-beat buffer and sustained fresh trades align. A flip warning does not erase the lock. Lock accuracy is tracked separately from opening-forecast accuracy.</p><div class="table"><table><thead><tr><th>Round / target</th><th>Lock / time</th><th>Lock result</th><th>Latest flip</th></tr></thead><tbody id="signalHistory"></tbody></table></div></section></details>
-<details class="compact-details"><summary>Adaptive indicator weights</summary><section class="panel"><div class="pair" id="weights"></div><p class="muted">Weights use resolved factor alignment with a conservative prior. The other timeframe contributes up to 25% of its learned weights. Pattern adjustments start after at least 20 directional observations.</p></section></details>
-<details class="compact-details"><summary>Pattern recognition</summary><section class="panel"><div id="patterns">Collecting observations…</div></section></details>
-<details class="compact-details"><summary>Prediction history</summary><section class="panel"><div class="sectiontop"><button id="export">Export JSON</button></div><div class="table"><table><thead><tr><th>Round / horizon</th><th>Signal</th><th>Target / close</th><th>Result</th><th>Factor alignment</th></tr></thead><tbody id="history"></tbody></table></div></section></details>
-<details class="compact-details"><summary>Connections & controls</summary><section class="panel"><p class="muted">Coinbase BTC/USD connects directly, with a Kraken REST fallback. Official targets and contract quotes are requested from public market APIs. If browser access is blocked or to enable optional provider streams and SPY, deploy the included Node backend and enter its HTTPS address below. Provider keys belong only on the backend.</p><label>Backend URL<input id="backendUrl" type="url" placeholder="https://your-backend.example.com"></label><label>Dashboard access token<input id="backendToken" type="password" autocomplete="off" placeholder="Private backend access token"></label><div class="actions"><button id="connect">Connect backend</button><button id="refresh">Refresh market</button><button id="reset" class="secondary">Reset learning</button></div><p id="backendStatus" class="muted">Optional backend not connected.</p></section></details>
-</details><footer>Live spot data and verified Polymarket targets. Learning runs while this page is open. Agreement is not a calibrated probability. No orders are executed.</footer>
-
-</main><script src="model.js?v=13"></script><script src="market-targets.js?v=16"></script><script src="continuous-learning.js?v=14"></script><script src="order-flow.js?v=1"></script>
+<!-- Internal compatibility elements. Diagnostics and learning remain active,
+     but none of their old panels are part of the visible dashboard. -->
+<div id="internalEngine" hidden aria-hidden="true">
+  <span id="age"></span><span id="latency"></span><span id="processing"></span><span id="predictionProcessing"></span>
+  <div id="targetSync"></div><div id="targetLegend"></div>
+  <select id="marketSelect"><option value="Polymarket|5">Polymarket 5m</option><option value="Polymarket|15">Polymarket 15m</option></select>
+  <input id="manualPrice" type="number" min="0.01" step="any"><small id="manualWindow"></small>
+  <button id="manualApply" type="button">Apply</button><button id="manualClear" type="button">Clear</button><div id="manualFeedback"></div>
+  <div id="marketStats"></div><table><tbody id="marketHistory"></tbody></table>
+  <div id="flipAnnouncement"></div><div id="forecast"></div><div id="alignment"></div>
+  <div id="feeds"></div><div id="indicators"></div><div id="stats"></div><div id="storage"></div>
+  <div id="shadowResearch"></div><div id="continuousStatus"></div><div id="continuousLearning"></div>
+  <div id="lockStats"></div><table><tbody id="signalHistory"></tbody></table>
+  <div id="weights"></div><div id="patterns"></div><button id="export" type="button">Export</button>
+  <table><tbody id="history"></tbody></table>
+  <input id="backendUrl" type="url"><input id="backendToken" type="password" autocomplete="off">
+  <button id="connect" type="button">Connect</button><button id="refresh" type="button">Refresh</button><button id="reset" type="button">Reset</button><div id="backendStatus"></div>
+</div>
+</main>
+<script src="model.js?v=13"></script><script src="market-targets.js?v=16"></script><script src="continuous-learning.js?v=14"></script><script src="order-flow.js?v=1"></script>
 <script src="cross-exchange.js?v=1"></script>
 <script src="confidence-calibration.js?v=1"></script>
 <script src="historical-replay.js?v=1"></script>
