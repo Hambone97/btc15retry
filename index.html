@@ -92,7 +92,7 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
     <div class="accuracy-card accuracy-wrong"><small>WRONG / INCORRECT</small><strong class="down">0</strong></div>
     <div class="accuracy-comparison"><small>Waiting for verified outcomes</small></div>
   </div>
-  <p class="outcome-note">Official results only · updates after each settled round</p>
+  <p class="outcome-note">Verified cumulative totals · updates after each settled round</p>
 </section>
 <section class="panel">
   <div class="sectiontop">
@@ -110,7 +110,7 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <section class="panel" aria-labelledby="outcomeHistoryHeading">
   <h2 id="outcomeHistoryHeading">15-Minute Outcome History</h2>
   <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
-  <p class="muted">Verified 15-minute results in retained browser history. Pending, unverified, expired and invalidated calls are excluded. Lock totals include prior thresholds.</p>
+  <p class="muted">Recent verified 15-minute results. Totals include verified retained history at upgrade plus new outcomes. Pending, unverified, expired and invalidated calls are excluded. Lock totals include prior thresholds.</p>
   <p id="patternProgress" class="muted">Pattern learner is loading…</p>
 </section>
 <details class="panel" style="font-size:13px"><summary>Optional private data backend</summary><p class="muted">Connect an already hosted server for Chainlink TWAP data. Enter the server token privately.</p><input id="backendUrl" type="url" placeholder="https://your-server" aria-label="Backend URL"><input id="backendToken" type="password" autocomplete="off" placeholder="Private dashboard token" aria-label="Private dashboard token"><button id="connect" type="button">Connect</button><div id="backendStatus" class="muted"></div></details>
@@ -134,12 +134,12 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
   <button id="refresh" type="button">Refresh</button><button id="reset" type="button">Reset</button>
 </div>
 </main>
-<script src="model.js?v=16"></script><script src="market-targets.js?v=17"></script><script src="continuous-learning.js?v=14"></script><script src="order-flow.js?v=1"></script>
+<script src="model.js?v=17"></script><script src="market-targets.js?v=18"></script><script src="continuous-learning.js?v=15"></script><script src="order-flow.js?v=1"></script>
 <script src="cross-exchange.js?v=2"></script>
 <script src="confidence-calibration.js?v=1"></script>
 <script src="historical-replay.js?v=1"></script>
 <script src="model-promotion.js?v=1"></script>
 <script src="mistake-analysis.js?v=1"></script>
 <script src="signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=1"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=26"></script></body></html>
+<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=2"></script><script src="app.js?v=27"></script></body></html>
 
