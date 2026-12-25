@@ -199,7 +199,9 @@
     if(now<s.target&&event){
       try{const prior=spec('Polymarket',s.h,s.time-s.h*M),r=boundaryFallback(s,event,await get(url(prior)),now);if(r){onPartial(r);return r;}}catch{}
     }
-    return data[0]||null;
+    const diagnostic=results.map((r,i)=>(i===0?'Gamma':'Price endpoint')+': '+(r.status==='rejected'?String(r.reason?.message||r.reason):r.value?.entry!=null?'target found':'no official target in response')).join(' | ');
+    if(data[0])return {...data[0],diagnostic};
+    throw Error(diagnostic);
   }
   const empty=()=>({correct:0,incorrect:0,expired:0,invalidated:0});
   function init(){return {version:1,rounds:{},stats:Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:empty(),lock:empty()}])),history:[]};}
