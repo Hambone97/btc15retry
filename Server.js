@@ -8,7 +8,12 @@ const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/mo
 for(const name of ['pattern-learning.js','order-flow.js','cross-exchange.js','confidence-calibration.js','historical-replay.js','model-promotion.js','mistake-analysis.js','signal-filter.js','shadow-research.js','research-worker.js','forecast-quality.js','prediction-worker.js'])files['/'+name]=name;
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
-  if(url.pathname==='/health'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true}));return;}
+  if(url.pathname==='/health'){
+    const now=Date.now(),research=sources.research,twap=sources.chainlinkTwap;
+    // Keep this public readiness endpoint free of market values, secrets, and model data.
+    res.setHeader('Content-Type','application/json');res.setHeader('Cache-Control','no-store');
+    res.end(JSON.stringify({ok:true,research:{enabled:env.ENABLE_BACKGROUND_RESEARCH==='true',recentHeartbeat:!!(research&&research.receivedAt>0&&now-research.receivedAt<45000),collecting:!!(research?.status==='Live research'&&research.lastCheckpointAt>0&&now-research.lastCheckpointAt<360000)},chainlink:{configured:!!(env.CHAINLINK_API_KEY&&env.POLY_CLOB_API_KEY&&env.POLY_CLOB_API_SECRET&&env.POLY_CLOB_API_PASSPHRASE),live:!!(twap?.status?.startsWith('Live')&&Number.isFinite(twap.eventTime)&&now-twap.eventTime>=0&&now-twap.eventTime<=5000)}}));return;
+  }
   const file=files[url.pathname];if(!file){res.writeHead(404);res.end('Not found');return;}
   const full=path.join(__dirname,file),isMusic=file.endsWith('.mp3');
   res.setHeader('Content-Type',isMusic?'audio/mpeg':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css':'application/javascript');
