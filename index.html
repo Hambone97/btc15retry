@@ -43,6 +43,15 @@ header #clock{font-size:13px}
 .round-panel a{display:inline-block;margin-top:8px;font-size:12px}
 .round-panel,.round-panel *{animation:none!important;transition:none!important}
 /* Compact verified accuracy section; no diagnostic accordions. */
+.outcomes-panel h2{font-size:17px;margin:0 0 9px}
+.outcomes-panel .accuracy-totals{margin-bottom:0}
+.outcomes-panel .accuracy-card{padding:12px}
+.outcomes-panel .accuracy-card strong{font-size:38px;line-height:1.2;margin-top:3px}
+.accuracy-comparison{grid-column:1/-1;display:flex;flex-direction:column;gap:5px}
+.outcome-bar{height:8px;display:flex;overflow:hidden;border-radius:99px;background:#293650}
+.outcome-bar .right{background:var(--up)}
+.outcome-bar .wrong{background:var(--down)}
+.outcome-note{margin:5px 0 0;font-size:11px;color:var(--muted);line-height:1.4}
 .accuracy-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 14px}
 .accuracy-card{min-width:0;padding:12px;background:#101825;border:1px solid var(--line);border-radius:10px;font-size:13px}
 .accuracy-card strong{display:block;color:var(--text);font-size:28px;line-height:1.3;font-variant-numeric:tabular-nums}
@@ -75,6 +84,16 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
   <div class="price" id="price">—</div>
   <div id="connection" class="muted">Connecting to market…</div>
 </section>
+<section class="panel outcomes-panel" aria-labelledby="accuracyHeading">
+  <h2 id="accuracyHeading">15-Minute Outcomes · Right vs Wrong</h2>
+  <div class="accuracy-totals" id="accuracyTotals">
+    <div class="accuracy-summary"><div><small>Prediction accuracy</small><strong>—</strong></div><small>0 settled predictions</small></div>
+    <div class="accuracy-card accuracy-correct"><small>RIGHT / CORRECT</small><strong class="up">0</strong></div>
+    <div class="accuracy-card accuracy-wrong"><small>WRONG / INCORRECT</small><strong class="down">0</strong></div>
+    <div class="accuracy-comparison"><small>Waiting for verified outcomes</small></div>
+  </div>
+  <p class="outcome-note">Official results only · updates after each settled round</p>
+</section>
 <section class="panel">
   <div class="sectiontop">
     <h2>Live BTC candlesticks</h2>
@@ -88,10 +107,8 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 </section>
 <div id="marketFlipAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
 <div id="marketForecast" class="market-grid"></div>
-<section class="panel" aria-labelledby="accuracyHeading">
-  <h2 id="accuracyHeading">Correct vs wrong results</h2>
-  <div class="accuracy-totals" id="accuracyTotals"></div>
-  <h2>Recent settled results</h2>
+<section class="panel" aria-labelledby="outcomeHistoryHeading">
+  <h2 id="outcomeHistoryHeading">15-Minute Outcome History</h2>
   <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
   <p class="muted">Verified 15-minute results in retained browser history. Pending, unverified, expired and invalidated calls are excluded. Lock totals include prior thresholds.</p>
   <p id="patternProgress" class="muted">Pattern learner is loading…</p>
@@ -124,4 +141,4 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <script src="model-promotion.js?v=1"></script>
 <script src="mistake-analysis.js?v=1"></script>
 <script src="signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=1"></script><script src="app.js?v=24"></script></body></html>
+<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=1"></script><script src="app.js?v=25"></script></body></html>
