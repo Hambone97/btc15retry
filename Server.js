@@ -3,8 +3,9 @@ require('dotenv').config();
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),WebSocket=require('ws');
 const {WebSocketServer}=WebSocket,MarketTargets=require('./market-targets');
 const env=process.env,token=env.DASHBOARD_TOKEN||'',origin=env.ALLOWED_ORIGIN||'';
-if((env.KALSHI_API_KEY_ID||env.POLYMARKET_UP_ASSET_ID||env.ALPACA_API_KEY)&&!token)throw Error('Set a private DASHBOARD_TOKEN before enabling optional feeds.');
+if((env.KALSHI_API_KEY_ID||env.POLYMARKET_UP_ASSET_ID||env.ALPACA_API_KEY||env.CHAINLINK_API_KEY||env.ENABLE_BACKGROUND_RESEARCH==='true')&&!token)throw Error('Set a private DASHBOARD_TOKEN before enabling optional feeds.');
 const files={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/model.js':'model.js','/continuous-learning.js':'continuous-learning.js','/market-targets.js':'market-targets.js','/music.js':'music.js','/assets/classical-focus.mp3':'assets/classical-focus.mp3','/assets/moonlit-piano.mp3':'assets/moonlit-piano.mp3','/assets/cello-garden.mp3':'assets/cello-garden.mp3','/assets/quiet-strings.mp3':'assets/quiet-strings.mp3','/assets/morning-harp.mp3':'assets/morning-harp.mp3','/style.css':'style.css','/legacy-index.html':'legacy-index.html'};
+for(const name of ['pattern-learning.js','order-flow.js','cross-exchange.js','confidence-calibration.js','historical-replay.js','model-promotion.js','mistake-analysis.js','signal-filter.js','shadow-research.js','research-worker.js','forecast-quality.js','prediction-worker.js'])files['/'+name]=name;
 const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost');
   if(url.pathname==='/health'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true}));return;}
@@ -129,8 +130,20 @@ function startSpy(){
     }
   });
 }
+function startTwap(){
+  if(!env.CHAINLINK_API_KEY||!env.POLY_CLOB_API_KEY||!env.POLY_CLOB_API_SECRET||!env.POLY_CLOB_API_PASSPHRASE)return unavailable('chainlinkTwap','Private TWAP credentials not configured');
+  const name='chainlinkTwap';let last=0;
+  stream(name,'wss://ws-live-v2.polymarket.com/ws',null,ws=>{last=0;ws.send(JSON.stringify({op:'auth',rid:'a1',auth:{apiKey:env.POLY_CLOB_API_KEY,secret:env.POLY_CLOB_API_SECRET,passphrase:env.POLY_CLOB_API_PASSPHRASE},chainlink_api_key:env.CHAINLINK_API_KEY}));},(m,ws)=>{
+    if(m.op==='authed'||m.type==='authed'||m.event==='authed'){ws.send(JSON.stringify({op:'subscribe',rid:'s3',subscriptions:[{channel:'price.crypto.twap',filter:{symbol:'btcusd',window_seconds:60,provider:'chainlink'}}]}));return;}
+    if(m.op==='error'||m.type==='error'){unavailable(name,'TWAP authentication/subscription error');return;}
+    const p=m.payload;if(m.channel!=='price.crypto.twap'||p?.symbol!=='btcusd'||p.source!=='chainlink'||p.window_seconds!==60)return;
+    const rows=Array.isArray(p.data)?p.data:[p],now=Date.now();
+    for(const row of rows){const t=Number(row.timestamp),price=Number(row.full_accuracy_value??row.value);if(!Number.isFinite(t)||!Number.isFinite(price)||price<=0||t>now||now-t>5000||t<last)continue;last=t;publish(name,{status:'Live Chainlink 60s TWAP',price,eventTime:t,receivedAt:now});}
+  });
+}
 function startBinance(){
   if(env.ENABLE_BINANCE!=='true')return unavailable('binance','Optional comparison disabled');
   stream('binance','wss://stream.binance.com:9443/ws/btcusdt@trade',null,()=>{},m=>{const p=val(m.p);if(m.e==='trade'&&p>0)publish('binance',{status:'Live BTC/USDT',price:p,eventTime:stamp(m.T),receivedAt:Date.now()});});
 }
-server.listen(Number(env.PORT)||3000,()=>{console.log('BTC dashboard server listening');startKalshi();startPoly();startSpy();startBinance();});
+server.listen(Number(env.PORT)||3000,()=>{console.log('BTC dashboard server listening');startKalshi();startPoly();startSpy();startBinance();startTwap();if(env.ENABLE_BACKGROUND_RESEARCH==='true'){if(!env.RESEARCH_DATA_DIR){unavailable('research','Configure persistent RESEARCH_DATA_DIR');return;}try{require('./background-research')({directory:env.RESEARCH_DATA_DIR,publish:data=>publish('research',data),benchmark:()=>{const b=sources.chainlinkTwap;return b?.status?.startsWith('Live')&&Date.now()-b.eventTime<=5000?{price:b.price,at:b.eventTime}:null;},fetchJson:async url=>{const r=await fetch(url,{signal:AbortSignal.timeout(7000),headers:{Accept:'application/json'}});if(!r.ok)throw Error('HTTP '+r.status);return r.json();}});}catch{unavailable('research','Research storage unavailable');}}});
+
