@@ -48,9 +48,9 @@ function evaluate(cache,r,f,p,c,now){
  const score=clip((up-.5)/.45,-1,1),direction=score>=.22?1:score<=-.22?-1:0;
  return {point:{at:now,phase:k,base:b,challenger,selected,cal,models},forecast:{...f,score,agreement:Math.round(Math.abs(score)*100),direction,qualityUp:up,qualityCalibrated:active,qualitySamples:bin.n,qualityPromoted:x.promotion.pass}};
 }
-function capture(s,r,e,now){if(!specOK(r)||!e||!pointOK(e.point)||e.point.at!==now||now<r.verifiedAt||now>=r.target-10000||s.history.some(x=>x.id===r.id))return false;
+function capture(s,r,e,now){if(!specOK(r)||!e||!pointOK(e.point)||e.point.at!==now||now<r.verifiedAt||now>=r.target-10000)return false;
  let g=s.pending[r.id];if(g&&(g.entry!==r.entry||g.marketId!==r.marketId||g.verifiedAt!==r.verifiedAt)){delete s.pending[r.id];g=null;}
- if(!g)g=s.pending[r.id]={id:r.id,market:r.market,h:15,marketId:r.marketId,entry:r.entry,time:r.time,target:r.target,verifiedAt:r.verifiedAt,points:[]};
+ if(!g){if(s.history.some(x=>x.id===r.id))return false;g=s.pending[r.id]={id:r.id,market:r.market,h:15,marketId:r.marketId,entry:r.entry,time:r.time,target:r.target,verifiedAt:r.verifiedAt,points:[]};}
  if(g.points.some(x=>x.phase===e.point.phase))return false;g.points.push(e.point);return true;}
 function resolve(s,history,now){let changed=false;const byId=new Map();for(const r of history)if(!byId.has(r.id))byId.set(r.id,r);
  for(const [id,g] of Object.entries(s.pending)){
