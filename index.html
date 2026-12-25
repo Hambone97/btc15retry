@@ -31,8 +31,16 @@ header #clock{font-size:13px}
 .round-panel .signal{font-size:30px}
 .round-panel .quote-pair>div{background:#1c2940;border-color:var(--line)}
 .round-panel small{overflow-wrap:anywhere}
-.round-panel .lock-watch{display:none}
-.round-panel .lock-watch:has(small:nth-of-type(2)){display:grid}
+.prediction-lock{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px;margin:12px 0 8px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:#101825}
+.prediction-lock.up{background:#103128;border-color:var(--up)}
+.prediction-lock.down{background:#341d29;border-color:var(--down)}
+.prediction-lock.hold{background:#2b2619;border-color:#80672b}
+.prediction-lock b{font-size:16px;text-align:right;white-space:normal}
+.prediction-lock small{grid-column:1/-1;color:var(--muted);line-height:1.4}
+.callout-label{font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--muted)}
+.ai-reading{background:#101825;border-left:3px solid #91b9ff;border-radius:8px;margin:6px 0 10px;padding:10px 12px}
+.ai-reading p{font-size:14px;margin:5px 0 3px;line-height:1.45;color:var(--text)}
+.ai-reading small{display:block;color:var(--muted);font-size:12px}
 .round-panel a{display:inline-block;margin-top:8px;font-size:12px}
 .round-panel,.round-panel *{animation:none!important;transition:none!important}
 footer{text-align:center;margin:10px 0 4px;font-size:12px}
@@ -91,4 +99,4 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <script src="model-promotion.js?v=1"></script>
 <script src="mistake-analysis.js?v=1"></script>
 <script src="signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=3"></script><script src="app.js?v=20"></script></body></html>
+<script src="shadow-research.js?v=3"></script><script src="app.js?v=21"></script></body></html>
