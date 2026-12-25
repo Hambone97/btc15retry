@@ -89,6 +89,50 @@
     }
     return out;
   }
+  // Retain a real book across incremental updates, never invent depth from a
+  // top-of-book message. Discard size state if a delta is incomplete or its
+  // reported top disagrees with our reconstructed levels.
+  function socketBookUpdates(books,message,now,allowed){
+    const out=[],messages=Array.isArray(message)?message:[message];
+    const levels=rows=>new Map(array(rows).map(x=>[probability(x.price),n(x.size)]).filter(([p,z])=>p!==null&&z!==null&&z>0));
+    const top=book=>({bid:Math.max(-Infinity,...book.bids.keys()),ask:Math.min(Infinity,...book.asks.keys())});
+    const depth=(book,q)=>({...q,depthAt:book.depthAt,bidDepth:[...book.bids].reduce((a,[p,z])=>a+(Math.abs(p-q.bid)<=.03?z:0),0),askDepth:[...book.asks].reduce((a,[p,z])=>a+(Math.abs(p-q.ask)<=.03?z:0),0)});
+    for(const m of messages){
+      const quotes=parseSocketQuotes(m,now).filter(q=>!allowed||allowed.has(q.asset));
+      if(m?.event_type==='price_change'){
+        const validAssets=new Set(quotes.map(q=>q.asset));
+        for(const d of array(m.price_changes)){const asset=String(d.asset_id||'');if((!allowed||allowed.has(asset))&&!validAssets.has(asset))books.delete(asset);}
+      }
+      if(!quotes.length)continue;
+      if(m.event_type==='book'){
+        const q=quotes[0],old=books.get(q.asset);
+        if(old&&q.at<old.at)continue;
+        const book={bids:levels(m.bids),asks:levels(m.asks),at:q.at,depthAt:q.at};
+        books.set(q.asset,book);out.push(q);continue;
+      }
+      const grouped=new Map();for(const q of quotes)grouped.set(q.asset,q);
+      for(const q of grouped.values()){
+        let book=books.get(q.asset);
+        if(book&&q.at<book.at)continue;
+        if(book&&m.event_type==='price_change'){
+          const changes=array(m.price_changes).filter(d=>String(d.asset_id)===q.asset);
+          if(!changes.length||changes.some(d=>probability(d.price)===null||n(d.size)===null||n(d.size)<0||!['BUY','SELL'].includes(String(d.side).toUpperCase()))){books.delete(q.asset);book=null;}
+          else {
+            for(const d of changes){const side=String(d.side).toUpperCase()==='BUY'?book.bids:book.asks,p=probability(d.price),z=n(d.size);if(z===0)side.delete(p);else side.set(p,z);}
+            book.depthAt=q.at;
+          }
+        }
+        if(book){
+          const t=top(book);
+          if(t.bid!==q.bid||t.ask!==q.ask){books.delete(q.asset);book=null;}
+          else book.at=q.at;
+        }
+        // A top-only observation cannot refresh the age of order sizes.
+        out.push(book&&now>=book.depthAt&&now-book.depthAt<=3000?depth(book,q):q);
+      }
+    }
+    return out;
+  }
   async function fetchPolyBooks(tokens,get,clock=Date.now){
     if(!tokens?.up||!tokens?.down||tokens.up===tokens.down)return null;
     const r=await Promise.allSettled(['up','down'].map(k=>get('https://clob.polymarket.com/book?token_id='+encodeURIComponent(tokens[k])).then(raw=>parseBook(raw,tokens[k],clock()))));
@@ -206,7 +250,15 @@
     throw Error(diagnostic);
   }
   const empty=()=>({correct:0,incorrect:0,expired:0,invalidated:0});
-  function init(){return {version:1,rounds:{},stats:Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:empty(),lock:empty()}])),history:[]};}
+  const verifiedBlank=()=>Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:{correct:0,incorrect:0},lock:{correct:0,incorrect:0}}]));
+  function verifiedResult(r,p){
+    return !!(r&&!r.manual&&Number.isFinite(r.verifiedAt)&&r.verifiedAt>=r.time&&r.verifiedAt<r.target&&[1,-1].includes(r.actual)&&Number.isFinite(r.resolvedAt)&&r.resolvedAt>=r.target&&p&&[1,-1].includes(p.direction)&&Number.isFinite(p.at)&&p.at>=r.verifiedAt&&p.at<r.target&&['CORRECT','INCORRECT'].includes(p.result))?(p.direction===r.actual?'correct':'incorrect'):null;
+  }
+  function countVerified(stats,r){
+    const row=stats[key(r.market,r.h)];if(!row)return;
+    for(const kind of ['prediction','lock']){const result=verifiedResult(r,r[kind]);if(result)row[kind][result]++;}
+  }
+  function init(){return {version:1,rounds:{},stats:Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:empty(),lock:empty()}])),history:[],verifiedStats:verifiedBlank()};}
   function restore(old){
     const out=init();if(old?.version!==1)return out;
     for(const [m,h] of markets)for(const kind of ['prediction','lock'])for(const k of Object.keys(empty())){
@@ -214,9 +266,26 @@
     }
     for(const [id,r] of Object.entries(old.rounds||{})){
       const s=spec(r?.market,r?.h,r?.time);
-      if(s&&id===s.id&&r.id===s.id&&r.target===s.target&&positive(r.entry)!==null&&typeof r.marketId==='string')out.rounds[id]=r;
+      if(s&&id===s.id&&r.id===s.id&&r.target===s.target&&positive(r.entry)!==null&&typeof r.marketId==='string'){
+        const restored={...r};
+        if(!restored.manual&&Number.isFinite(restored.verifiedAt)&&restored.prediction&&restored.prediction.at<restored.verifiedAt){
+          restored.priorUnverifiedPrediction={...restored.prediction,result:'INVALIDATED'};
+          restored.prediction=null;
+          if(restored.lock&&restored.lock.at<restored.verifiedAt){restored.priorUnverifiedLock={...restored.lock,result:'INVALIDATED'};restored.lock=null;}
+          if(!restored.lock){restored.venue=null;restored.lastDirection=0;restored.flips=[];restored.flipCount=0;}
+        }
+        out.rounds[id]=restored;
+      }
     }
     out.history=Array.isArray(old.history)?old.history.filter(r=>spec(r?.market,r?.h,r?.time)&&positive(r.entry)!==null).slice(0,1000):[];
+    // Old aggregate counters included manual calls, so rebuild once from
+    // retained verified history only; later totals survive history pruning.
+    const saved=old.verifiedStats,keys=Object.keys(out.verifiedStats);
+    if(saved&&keys.every(k=>['prediction','lock'].every(kind=>['correct','incorrect'].every(result=>Number.isSafeInteger(saved[k]?.[kind]?.[result])&&saved[k][kind][result]>=0)))){
+      for(const k of keys)for(const kind of ['prediction','lock'])for(const result of ['correct','incorrect'])out.verifiedStats[k][kind][result]=saved[k][kind][result];
+    }else{
+      const ids=new Set();for(const r of out.history){if(![1,-1].includes(r.actual)||ids.has(r.id))continue;ids.add(r.id);countVerified(out.verifiedStats,r);}
+    }
     return out;
   }
   function finish(state,r,actual,exit,now,reason){
@@ -228,6 +297,7 @@
       stats[kind][p.result.toLowerCase()]++;
     }
     r.actual=actual;r.exit=exit;r.resolvedAt=now;
+    if(state.verifiedStats)countVerified(state.verifiedStats,r);
     state.history.unshift(r);state.history=state.history.slice(0,1000);
     delete state.rounds[r.id];
   }
@@ -249,7 +319,9 @@
     if(r&&rank>priorRank){r.sourceRank=rank;r.source=data.source||r.source;changed=true;}
     if(r&&data.benchmarkKind==='chainlink-twap60'&&r.benchmarkKind!==data.benchmarkKind){r.benchmarkKind=data.benchmarkKind;changed=true;}
     if(!r&&now>=s.target)return changed;
-    if(r?.manual){r.manual=false;r.marketId=data.marketId;r.verifiedAt=now;r.link=s.market==='Polymarket'?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m';changed=true;}
+    // Verification is a new observation, not retroactive validation of a
+    // manual call. Archive existing unverified calls and start a clean round.
+    if(r?.manual){finish(state,r,null,null,now,'INVALIDATED');r=null;changed=true;if(now>=s.target)return changed;}
     if(!r){
       r=state.rounds[s.id]={...s,marketId:data.marketId,link:s.market==='Polymarket'?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m/'+encodeURIComponent(data.marketId.toLowerCase()),entry:positive(data.entry),publishedAt:now,verifiedAt:now,manual:false,source:data.source||s.market,sourceRank:rank,benchmarkKind:data.benchmarkKind||null,venue:null,prediction:null,lock:null,flips:[],flipCount:0,lastDirection:0};changed=true;
     }
@@ -282,10 +354,10 @@
     return {...base,score,direction:score>=.22?1:score<=-.22?-1:0,agreement:Math.round(Math.abs(score)*100)};
   }
   function updatePrediction(r,f,obs){
-    if(r.prediction||!f?.direction||r.target-obs.now<MIN_LEFT||obs.eventTime<r.time||obs.eventTime>=r.target||obs.now-obs.eventTime>5000||obs.now-obs.receivedAt>5000)return false;
+    if(r.manual||!Number.isFinite(r.verifiedAt)||r.verifiedAt>obs.now||r.verifiedAt>obs.receivedAt||r.prediction||![1,-1].includes(f?.direction)||r.target-obs.now<MIN_LEFT||!Number.isFinite(obs.eventTime)||!Number.isFinite(obs.receivedAt)||obs.eventTime<r.time||obs.eventTime>=r.target||obs.eventTime>obs.now+1000||obs.receivedAt>obs.now||obs.now-obs.eventTime>5000||obs.now-obs.receivedAt>5000)return false;
     r.venue=obs.venue;r.prediction={direction:f.direction,at:obs.now,agreement:f.agreement,price:obs.price,result:'PENDING'};
     if(!r.lastDirection)r.lastDirection=f.direction;return true;
   }
-  return {M,RECOVERY,markets,spec,active,label,key,url,webPriceUrl,kalshiAlternate,kalshiTicker,kalshiSingle,gammaQuery,parsePolyQuote,parseKalshiQuote,parseBook,parseSocketQuotes,fetchPolyBooks,boundaryFallback,parse,parseWebPrice,fetchTarget,init,restore,ingest,manualTarget,expire,adjusted,updatePrediction};
+  return {M,RECOVERY,markets,spec,active,label,key,url,webPriceUrl,kalshiAlternate,kalshiTicker,kalshiSingle,gammaQuery,parsePolyQuote,parseKalshiQuote,parseBook,parseSocketQuotes,socketBookUpdates,fetchPolyBooks,boundaryFallback,parse,parseWebPrice,fetchTarget,init,restore,verifiedResult,ingest,manualTarget,expire,adjusted,updatePrediction};
 });
 
