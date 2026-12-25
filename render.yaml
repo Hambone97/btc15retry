@@ -1,0 +1,26 @@
+# Import this Blueprint only after approving the recurring Render charges.
+# No provider credentials are in this repository. Add them privately in Render.
+services:
+  - type: web
+    name: btc15-research-server
+    runtime: node
+    plan: 0.5c-512mb
+    branch: main
+    autoDeployTrigger: "off"
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    numInstances: 1
+    disk:
+      name: btc-research-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DASHBOARD_TOKEN
+        generateValue: true
+      - key: ALLOWED_ORIGIN
+        value: https://hambone97.github.io
+      - key: ENABLE_BACKGROUND_RESEARCH
+        value: "true"
+      - key: RESEARCH_DATA_DIR
+        value: /var/data/btc-research
