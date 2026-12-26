@@ -82,7 +82,7 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <body>
 <main>
 <header>
-  <div><h1>BTC 5-Minute Predictor</h1><p>Live 5-minute Polymarket predictions</p></div>
+  <div><h1>BTC 5-Minute Predictor</h1><p>Live 5-minute Polymarket predictions · Free data mode</p></div>
   <div id="clock">—</div><a href="../" class="muted" style="font-size:12px">Open 15-minute predictor</a>
 </header>
 <section class="panel overview">
@@ -108,14 +108,14 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
     </select>
   </div>
   <div class="chart"><canvas id="chart" aria-label="Live BTC candlestick chart and 5-minute market target level"></canvas></div>
-  <div class="chart-key" aria-label="Chart line key"><span><i class="five"></i>5m target</span><span><i class="spot"></i>BTC spot</span></div>
+  <div class="chart-key" aria-label="Chart line key"><span><i class="five"></i>Verified 5m target</span><span><i class="spot"></i>BTC spot / provisional reference</span></div>
   <p id="chartStatus" class="muted">Waiting for real candles…</p>
 </section>
 <div id="marketFlipAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
 <div id="marketForecast" class="market-grid"></div>
 <details class="panel target-help" id="targetHelp">
-  <summary>Price to beat unavailable? Enter a manual reference</summary>
-  <p class="muted">Open the exact Polymarket window and copy its displayed Price To Beat. This is not an automatically verified target; it never qualifies for verified scoring or a confidence lock.</p>
+  <summary>Optional: enter Polymarket’s displayed price to beat</summary>
+  <p class="muted">The free estimate uses public exchange trades or a closed-minute candle. To override it, open the exact Polymarket window and copy its displayed Price To Beat. This is not an automatically verified target; it never qualifies for verified scoring or a confidence lock.</p>
   <a id="manualMarketLink" href="https://polymarket.com/" target="_blank" rel="noopener">Open this Polymarket market</a>
   <small id="manualWindow" class="muted"></small>
   <div class="manual-grid"><input id="manualPrice" type="number" min="0.01" step="any" inputmode="decimal" placeholder="Price to beat (USD)" aria-label="Price to beat in dollars"><button id="manualApply" type="button">Apply</button><button id="manualClear" type="button">Clear</button></div>
@@ -153,5 +153,5 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <script src="../model-promotion.js?v=1"></script>
 <script src="../mistake-analysis.js?v=1"></script>
 <script src="../signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=1"></script><script src="../pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=3"></script></body></html>
+<script src="shadow-research.js?v=1"></script><script src="../pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=4"></script></body></html>
 
