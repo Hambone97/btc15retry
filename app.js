@@ -15,7 +15,27 @@ try{
   }
 }catch{storageOK=false;}
 let quoteDirty=false,quoteRecalcTimer=null,liveStructureDirty=true,lastRoundMaintenance=0,maintenanceBoundary=-1,lastLiveAlertFresh=null,forecastProcessing=null,historyIssue='',lastRepairAttempt=0,repairFailures=0;
-const DISPLAY_MS=75,MODEL_QUOTE_MS=5000;
+// Forecasts are still synchronous on every accepted market tick. Present
+// only the newest reading on a coalesced foreground animation frame.
+const DISPLAY_MS=33,QUOTE_RECALC_MS=16,DISPLAY_IDLE_MS=100,MODEL_QUOTE_MS=5000;
+let framePending=false,renderBusy=false,lastFastPaint=-Infinity,readyForDisplayAt=null;
+const displayDelaySamples=[];
+function queueDisplay(){
+  if(framePending||renderBusy||document.hidden||typeof window.requestAnimationFrame!=='function')return;
+  framePending=true;window.requestAnimationFrame(paintLiveFrame);
+}
+function paintLiveFrame(){
+  if(document.hidden){framePending=false;return;}
+  if(performance.now()-lastFastPaint<DISPLAY_MS-1){window.requestAnimationFrame(paintLiveFrame);return;}
+  framePending=false;renderFast();
+}
+function recordDisplayDelay(){
+  if(readyForDisplayAt===null)return;
+  displayDelaySamples.push(performance.now()-readyForDisplayAt);
+  if(displayDelaySamples.length>128)displayDelaySamples.shift();
+  readyForDisplayAt=null;
+}
+function percentile95(samples){return samples.length?[...samples].sort((a,b)=>a-b)[Math.ceil(samples.length*.95)-1]:null;}
 let learning=Learn.init(),learningStorageOK=true,baseForecasts={},marketForecasts={},lastLearningCheck=0;
 const Quality=window.BTCQuality,QUALITY_KEY='btcForecastQuality_v1';
 let qualityState=Quality?.init(),qualityCache=qualityState?Quality.build(qualityState):null,qualityStorageOK=true,qualityTimer=null;
@@ -64,7 +84,8 @@ function ingestTargets(items){
 }
 function markQuoteDirty(){
   quoteDirty=true;
-  if(quoteRecalcTimer===null)quoteRecalcTimer=setTimeout(()=>{quoteRecalcTimer=null;if(quoteDirty)recalc();},50);
+  if(quoteRecalcTimer===null)quoteRecalcTimer=setTimeout(()=>{quoteRecalcTimer=null;if(quoteDirty)recalc();},QUOTE_RECALC_MS);
+  queueDisplay();
 }
 function quoteFor(s,now=Date.now()){
   if(now>=s.target)return null;
@@ -266,7 +287,7 @@ function recalc(){
   if(!fresh(now)||!recent){
     const issue=!fresh(now)?'Waiting for a fresh exchange trade':('Repairing candle history · '+window.missing.length+' missing minute'+(window.missing.length===1?'':'s'));
     if(historyIssue!==issue){historyIssue=issue;liveStructureDirty=true;}
-    forecasts={};baseForecasts={};marketForecasts={};tracker={};marketTrackers={};forecastProcessing=null;return;
+    forecasts={};baseForecasts={};marketForecasts={};tracker={};marketTrackers={};forecastProcessing=null;readyForDisplayAt=null;queueDisplay();return;
   }
   if(historyIssue){historyIssue='';liveStructureDirty=true;}
   repairFailures=0;
@@ -292,6 +313,7 @@ function recalc(){
   if(learned)saveLearning();
   if(changed){save();dirty=true;liveStructureDirty=true;}updateMarketPredictions(prepared,now,current,quotes);
   forecastProcessing=performance.now()-started;processingSamples.push(forecastProcessing);if(processingSamples.length>128)processingSamples.shift();
+  readyForDisplayAt=performance.now();queueDisplay();
 }
 
 function trade(p,t,v,id){
@@ -490,7 +512,7 @@ function aiReadingHTML(key,x){
 function updateFastReadings(now){
   status('price',money(price));status('age',eventTime?Math.max(0,(now-eventTime)/1000).toFixed(1)+'s':'—');
   status('processing','Local tick processing: '+(processing===null?'—':processing.toFixed(3)+' ms'));
-  status('predictionProcessing','Full prediction calculation: '+(forecastProcessing===null?'—':forecastProcessing.toFixed(3)+' ms')+' · 75 ms display target');
+  status('predictionProcessing','Full prediction calculation: '+(forecastProcessing===null?'—':forecastProcessing.toFixed(3)+' ms')+' · 33 ms foreground display target');
   for(const s of Markets.active(now).filter(s=>s.market==='Polymarket'&&s.h===15)){
     const r=marketState.rounds[s.id],p=provisionalTargets.get(s.id),{ref,f,gap}=marketReading(s,r,p,now),key=marketField(s);
     liveText('liveMarketSignal'+key,f?dirName(f.direction):'WAITING','signal '+cls(f?.direction));
@@ -514,14 +536,18 @@ function updateFastReadings(now){
     const benchmarkRow=$('liveBenchmarkRow'+key);if(benchmarkRow)benchmarkRow.hidden=benchmark===null;
 
   }
+  recordDisplayDelay();
 }
 function renderFast(){
-  const now=Date.now(),key=H.map(h=>Model.roundStart(now,h)).join('|');
-  // A new round, lock, flip, verified target or freshness transition requires
-  // immediate structural redraw. Between those events update only text/classes.
-  if(quoteDirty)recalc();
-  if(liveStructureDirty||key!==lastUI||fresh(now)!==lastFresh||alertFresh(now)!==lastLiveAlertFresh){render();return;}
-  updateFastReadings(now);
+  lastFastPaint=performance.now();renderBusy=true;
+  try{
+    const now=Date.now(),key=H.map(h=>Model.roundStart(now,h)).join('|');
+    // A new round, lock, flip, verified target or freshness transition requires
+    // immediate structural redraw. Between those events update only text/classes.
+    if(quoteDirty)recalc();
+    if(liveStructureDirty||key!==lastUI||fresh(now)!==lastFresh||alertFresh(now)!==lastLiveAlertFresh){render();return;}
+    updateFastReadings(now);
+  }finally{renderBusy=false;}
 }
 // Visible accuracy is calculated from settled provider outcomes, not fluctuations
 // in the live price or unverified/manual targets. Score predictions and locks separately.
@@ -552,9 +578,9 @@ function renderAccuracy(){
 function render(){
   const isFresh=fresh();if(lastFresh!==isFresh){lastFresh=isFresh;dirty=true;}lastLiveAlertFresh=alertFresh();
   status('clock',fmt(Date.now()));status('price',money(price));status('age',eventTime?Math.max(0,(Date.now()-eventTime)/1000).toFixed(1)+'s':'—');status('latency',eventTime?'Exchange → browser: ~'+(receivedAt-eventTime)+' ms (clock-dependent)':'Exchange → browser: —');status('processing','Local tick processing: '+(processing===null?'—':processing.toFixed(3)+' ms'));
-  status('predictionProcessing','Full prediction calculation: '+(forecastProcessing===null?'—':forecastProcessing.toFixed(3)+' ms')+' · 75 ms display target');
-  const p95=processingSamples.length?[...processingSamples].sort((a,b)=>a-b)[Math.ceil(processingSamples.length*.95)-1]:null;
-  status('qualityStatus','v27 · '+(qualityCache?qualityCache.rounds+' verified research rounds · '+(qualityCache.phases.some(x=>x.calibration.pass)?'calibration validated':'calibration collecting')+(qualityStorageOK?'':' · storage unavailable'):'Research loading')+(p95===null?'':' · calc p95 '+p95.toFixed(2)+' ms')+(eventTime?' · feed ~'+(receivedAt-eventTime)+' ms':'')+(directBenchmark(Date.now())?' · TWAP live':'')+(Number.isFinite(sources.research?.rounds)&&sources.research?.status==='Live research'&&Date.now()-sources.research.receivedAt<30000?' · server '+sources.research.rounds+' research rounds':''));
+  status('predictionProcessing','Full prediction calculation: '+(forecastProcessing===null?'—':forecastProcessing.toFixed(3)+' ms')+' · 33 ms foreground display target');
+  const p95=percentile95(processingSamples),displayP95=percentile95(displayDelaySamples);
+  status('qualityStatus','v28 · '+(qualityCache?qualityCache.rounds+' verified research rounds · '+(qualityCache.phases.some(x=>x.calibration.pass)?'calibration validated':'calibration collecting')+(qualityStorageOK?'':' · storage unavailable'):'Research loading')+(p95===null?'':' · calc p95 '+p95.toFixed(2)+' ms')+(displayP95===null?'':' · UI dispatch p95 '+displayP95.toFixed(1)+' ms')+(eventTime?' · feed ~'+(receivedAt-eventTime)+' ms':'')+(directBenchmark(Date.now())?' · TWAP live':'')+(Number.isFinite(sources.research?.rounds)&&sources.research?.status==='Live research'&&Date.now()-sources.research.receivedAt<30000?' · server '+sources.research.rounds+' research rounds':''));
   status('connection',fresh()?venue+' • '+(venue==='Coinbase'&&ws?.readyState===1?'WebSocket + REST':'REST fallback')+(marketError?' • '+marketError:''):marketError||'Waiting for fresh BTC data');
   const now=Date.now();sampleExtras(now);processRounds(now);if(quoteDirty||!fresh(now)||!Object.keys(baseForecasts).length)recalc();
   const boundaryKey=H.map(h=>Model.roundStart(now,h)).join('|');if(lastUI!==boundaryKey){lastUI=boundaryKey;dirty=true;}
@@ -658,7 +684,7 @@ function scheduleBoundaryRefresh(){
   setTimeout(()=>{refresh(true);refreshMarketTargets(true);dirty=true;render();scheduleBoundaryRefresh();},Math.max(1,next-now+150));
 }
 scheduleBoundaryRefresh();
-setInterval(()=>{connectBTC();refresh();recoverOtherVenue();},5000);setInterval(()=>refreshMarketTargets(),1000);setInterval(()=>refreshMarketBooks(),1000);setInterval(render,1000);setInterval(renderFast,DISPLAY_MS);setInterval(draw,100);
+setInterval(()=>{connectBTC();refresh();recoverOtherVenue();},5000);setInterval(()=>refreshMarketTargets(),1000);setInterval(()=>refreshMarketBooks(),1000);setInterval(render,1000);setInterval(()=>{if(performance.now()-lastFastPaint>=DISPLAY_MS-1)renderFast();},DISPLAY_IDLE_MS);setInterval(draw,100);
 
 // Read-only forecast bridge. No credentials or account actions.
 window.addEventListener('message',e=>{if(e.origin!=='https://btc-adaptive-trader.onrender.com'||e.data?.type!=='BTC_FORECAST_REQUEST_V1'||!e.source)return;const now=Date.now(),rows=[];if(fresh(now)&&now-eventTime<5000){for(const s of Markets.active(now)){const r=marketState.rounds[s.id],f=marketForecasts[s.id];if(!r||r.manual||!r.verifiedAt||!f||!Number.isFinite(r.entry)||r.target<=now||![-1,0,1].includes(f.direction))continue;rows.push({h:r.h,marketId:r.marketId,entry:r.entry,end:r.target,direction:f.direction,agreement:f.agreement});}}e.source.postMessage({type:'BTC_FORECAST_V1',at:now,rows},e.origin);});
