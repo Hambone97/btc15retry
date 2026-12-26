@@ -99,7 +99,24 @@ test('five-minute dashboard uses its own targets, learning, chart and storage th
   assert.match(ids.get('marketForecast').innerHTML,/UNLOCKED|PAUSED/);
   assert.match(ids.get('marketForecast').innerHTML,/Waiting for a verified market target/);
 
-  webFallback=true;await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
+  // The public website route is paced even for a force-refresh. Manual
+  // references are local, never model-verified, and can be cleared.
+  const newId=run(s,'activeMarkets(Date.now())[0].id');
+  ids.get('manualPrice').value='92601.23';ids.get('manualApply').onclick();
+  assert.equal(run(s,'marketState.rounds['+JSON.stringify(newId)+'].entry'),92601.23);
+  assert.equal(run(s,'marketState.rounds['+JSON.stringify(newId)+'].manual'),true);
+  assert.equal(run(s,'marketState.rounds['+JSON.stringify(newId)+'].prediction'),null);
+  assert.equal(run(s,'marketState.rounds['+JSON.stringify(newId)+'].lock'),null);
+  assert.match(ids.get('marketForecast').innerHTML,/Manual reference · official target still unverified/);
+  assert.equal(ids.get('manualClear').disabled,false);
+  ids.get('manualClear').onclick();
+  assert.equal(run(s,'marketState.rounds['+JSON.stringify(newId)+']'),undefined);
+  assert.equal(ids.get('manualClear').disabled,true);
+  webFallback=true;
+  const websiteCalls=requests.filter(u=>u.includes('polymarket.com/api/crypto/crypto-price')).length;
+  await run(s,'refreshMarketTargets(true)');
+  assert.equal(requests.filter(u=>u.includes('polymarket.com/api/crypto/crypto-price')).length,websiteCalls);
+  now+=15000;await run(s,'refresh(true)');await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
   assert.equal(run(s,'marketState.rounds[activeMarkets(Date.now())[0].id].entry'),92603);
   assert.equal(run(s,'marketState.rounds[activeMarkets(Date.now())[0].id].source'),'Polymarket page');
   run(s,'flushQuality()'); // pagehide flushes the delayed quality write in the browser
