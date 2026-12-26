@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#080e1c">
+<title>BTC 5-Minute Predictor</title>
+<link rel="stylesheet" href="../style.css?v=12">
+<style>
+/* Restore the original uncluttered navy card layout. */
+:root{--bg:#080e1c;--panel:#141e32;--line:#293650;--muted:#a0aec4;--text:#f1f5f9;--up:#24e3a0;--down:#ff647c;--hold:#facc15}
+[hidden]{display:none!important}
+main{max-width:780px;padding:16px}
+header{margin:8px 0 16px;text-align:center;justify-content:center;flex-direction:column;gap:5px}
+h1{font-size:25px;letter-spacing:-.5px}
+header p{margin:3px 0;font-size:13px}
+header #clock{font-size:13px}
+.panel{border-radius:16px;padding:16px;margin-bottom:12px}
+.overview{display:block}
+.overview .price{font-size:36px;margin:4px 0}
+.chart{height:300px}
+.chart-key{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;color:var(--muted);font-size:12px}
+.chart-key span{display:inline-flex;align-items:center;gap:5px}
+.chart-key i{display:inline-block;width:17px;border-top:2px solid}
+.chart-key .five{border-color:#53c9ff;border-top-style:dashed}
+.chart-key .spot{border-top-style:dashed;border-color:#eac16b}
+.market-grid{grid-template-columns:1fr;gap:0}
+.round-panel .sectiontop h2{margin:0;font-size:16px}
+.round-panel .target-price{font-size:clamp(23px,4vw,29px);overflow-wrap:anywhere}
+.round-panel .signal{font-size:30px}
+.round-panel .quote-pair>div{background:#1c2940;border-color:var(--line)}
+.round-panel small{overflow-wrap:anywhere}
+.prediction-lock{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px;margin:12px 0 8px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:#101825}
+.prediction-lock.up{background:#103128;border-color:var(--up)}
+.prediction-lock.down{background:#341d29;border-color:var(--down)}
+.prediction-lock.hold{background:#2b2619;border-color:#80672b}
+.prediction-lock b{font-size:16px;text-align:right;white-space:normal}
+.prediction-lock small{grid-column:1/-1;color:var(--muted);line-height:1.4}
+.callout-label{font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--muted)}
+.ai-reading{background:#101825;border-left:3px solid #91b9ff;border-radius:8px;margin:6px 0 10px;padding:10px 12px}
+.ai-reading p{font-size:14px;margin:5px 0 3px;line-height:1.45;color:var(--text)}
+.ai-reading small{display:block;color:var(--muted);font-size:12px}
+.round-panel a{display:inline-block;margin-top:8px;font-size:12px}
+.round-panel,.round-panel *{animation:none!important;transition:none!important}
+/* Compact verified accuracy section; no diagnostic accordions. */
+.outcomes-panel h2{font-size:17px;margin:0 0 9px}
+.outcomes-panel .accuracy-totals{margin-bottom:0}
+.outcomes-panel .accuracy-card{padding:12px}
+.outcomes-panel .accuracy-card strong{font-size:38px;line-height:1.2;margin-top:3px}
+.accuracy-comparison{grid-column:1/-1;display:flex;flex-direction:column;gap:5px}
+.outcome-bar{height:8px;display:flex;overflow:hidden;border-radius:99px;background:#293650}
+.outcome-bar .right{background:var(--up)}
+.outcome-bar .wrong{background:var(--down)}
+.outcome-note{margin:5px 0 0;font-size:11px;color:var(--muted);line-height:1.4}
+.accuracy-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 14px}
+.accuracy-card{min-width:0;padding:12px;background:#101825;border:1px solid var(--line);border-radius:10px;font-size:13px}
+.accuracy-card strong{display:block;color:var(--text);font-size:28px;line-height:1.3;font-variant-numeric:tabular-nums}
+.accuracy-card small{display:block;line-height:1.4}
+.accuracy-summary{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 2px}
+.accuracy-summary strong{display:block;font-size:29px;color:var(--text);font-variant-numeric:tabular-nums}
+.accuracy-card.accuracy-correct{background:#103128;border-color:#2c8e70}
+.accuracy-card.accuracy-wrong{background:#341d29;border-color:#93485b}
+.accuracy-card strong.up{color:var(--up)}
+.accuracy-card strong.down{color:var(--down)}
+.accuracy-lock-count{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:13px}
+.accuracy-table{width:100%;min-width:0;border-collapse:collapse;table-layout:fixed;font-size:12px}
+.accuracy-table th,.accuracy-table td{text-align:left;padding:9px 4px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.accuracy-table th:first-child{width:37%}
+.accuracy-table td small{display:block;font-size:11px;line-height:1.4}
+.accuracy-result{display:block;font-weight:750;letter-spacing:.015em}
+#patternProgress{margin-top:10px;line-height:1.5;font-size:12px}
+footer{text-align:center;margin:10px 0 4px;font-size:12px}
+@media(max-width:620px){main{padding:12px}.market-grid{grid-template-columns:1fr;gap:0}.chart{height:265px}.panel{padding:14px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1>BTC 5-Minute Predictor</h1><p>Live 5-minute Polymarket predictions</p></div>
+  <div id="clock">—</div><a href="../" class="muted" style="font-size:12px">Open 15-minute predictor</a>
+</header>
+<section class="panel overview">
+  <small>LIVE BTC PRICE · USD</small>
+  <div class="price" id="price">—</div>
+  <div id="connection" class="muted">Connecting to market…</div><small id="qualityStatus" class="muted">Research and monitoring loading…</small>
+</section>
+<section class="panel outcomes-panel" aria-labelledby="accuracyHeading">
+  <h2 id="accuracyHeading">5-Minute Outcomes · Right vs Wrong</h2>
+  <div class="accuracy-totals" id="accuracyTotals">
+    <div class="accuracy-summary"><div><small>Prediction accuracy</small><strong>—</strong></div><small>0 settled predictions</small></div>
+    <div class="accuracy-card accuracy-correct"><small>RIGHT / CORRECT</small><strong class="up">0</strong></div>
+    <div class="accuracy-card accuracy-wrong"><small>WRONG / INCORRECT</small><strong class="down">0</strong></div>
+    <div class="accuracy-comparison"><small>Waiting for verified outcomes</small></div>
+  </div>
+  <p class="outcome-note">Verified cumulative totals · updates after each settled round</p>
+</section>
+<section class="panel">
+  <div class="sectiontop">
+    <h2>Live BTC candlesticks</h2>
+    <select id="range" aria-label="Chart range">
+      <option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option>
+    </select>
+  </div>
+  <div class="chart"><canvas id="chart" aria-label="Live BTC candlestick chart and 5-minute market target level"></canvas></div>
+  <div class="chart-key" aria-label="Chart line key"><span><i class="five"></i>5m target</span><span><i class="spot"></i>BTC spot</span></div>
+  <p id="chartStatus" class="muted">Waiting for real candles…</p>
+</section>
+<div id="marketFlipAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
+<div id="marketForecast" class="market-grid"></div>
+<section class="panel" aria-labelledby="outcomeHistoryHeading">
+  <h2 id="outcomeHistoryHeading">5-Minute Outcome History</h2>
+  <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
+  <p class="muted">Recent verified 5-minute results. Only independently tracked 5-minute outcomes count. Pending, unverified, expired and invalidated calls are excluded. Lock accuracy is tracked separately.</p>
+  <p id="patternProgress" class="muted">Pattern learner is loading…</p>
+</section>
+<details class="panel" style="font-size:13px"><summary>Optional private data backend</summary><p class="muted">Connect an already hosted server for Chainlink TWAP data. Enter the server token privately.</p><input id="backendUrl" type="url" placeholder="https://your-server" aria-label="Backend URL"><input id="backendToken" type="password" autocomplete="off" placeholder="Private dashboard token" aria-label="Private dashboard token"><button id="connect" type="button">Connect</button><div id="backendStatus" class="muted"></div></details>
+<footer>Model signals are not guaranteed outcomes. No orders are executed by this predictor.</footer>
+
+<!-- Internal compatibility elements. Diagnostics and learning remain active,
+     but none of their old panels are part of the visible dashboard. -->
+<div id="internalEngine" hidden aria-hidden="true">
+  <span id="age"></span><span id="latency"></span><span id="processing"></span><span id="predictionProcessing"></span>
+  <div id="targetSync"></div><div id="targetLegend"></div>
+  <select id="marketSelect"><option value="Polymarket|5">Polymarket 5m</option></select>
+  <input id="manualPrice" type="number" min="0.01" step="any"><small id="manualWindow"></small>
+  <button id="manualApply" type="button">Apply</button><button id="manualClear" type="button">Clear</button><div id="manualFeedback"></div>
+  <div id="marketStats"></div><table><tbody id="marketHistory"></tbody></table>
+  <div id="flipAnnouncement"></div><div id="forecast"></div><div id="alignment"></div>
+  <div id="feeds"></div><div id="indicators"></div><div id="stats"></div><div id="storage"></div>
+  <div id="shadowResearch"></div><div id="continuousStatus"></div><div id="continuousLearning"></div>
+  <div id="lockStats"></div><table><tbody id="signalHistory"></tbody></table>
+  <div id="weights"></div><div id="patterns"></div><button id="export" type="button">Export</button>
+  <table><tbody id="history"></tbody></table>
+  <button id="refresh" type="button">Refresh</button><button id="reset" type="button">Reset</button>
+</div>
+</main>
+<script src="../model.js?v=18"></script><script src="../market-targets.js?v=18"></script><script src="../continuous-learning.js?v=16"></script><script src="../order-flow.js?v=1"></script>
+<script src="../cross-exchange.js?v=2"></script>
+<script src="../confidence-calibration.js?v=1"></script>
+<script src="../historical-replay.js?v=1"></script>
+<script src="../model-promotion.js?v=1"></script>
+<script src="../mistake-analysis.js?v=1"></script>
+<script src="../signal-filter.js?v=1"></script>
+<script src="shadow-research.js?v=1"></script><script src="../pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=1"></script></body></html>
+
