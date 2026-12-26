@@ -3,6 +3,63 @@ const $=id=>document.getElementById(id),M=60000,Model=BTCModel,Markets=BTCMarket
 // Only five-minute Polymarket rounds are requested, recorded, or displayed.
 // The longer spot horizon remains available as a numerical context feature.
 const activeMarkets=now=>Markets.active(now).filter(s=>s.market==='Polymarket'&&s.h===PRIMARY_H);
+// Commit the early direction at 1:35 remaining when a normal call hasn't
+// already been recorded. The strict cutoff is 1:30, never backdate a call.
+const CALL_LEAD_MS=95000,CALL_CUTOFF_MS=90000,CALL_KEY='btc5m:deadlineCalls_v1';
+let deadlineCalls={};
+try{const raw=JSON.parse(localStorage.getItem(CALL_KEY)||'{}');for(const [id,c] of Object.entries(raw||{}))if(/^Polymarket\|5\|\d+$/.test(id)&&c&&[1,-1].includes(c.direction)&&Number.isFinite(c.at)&&Number.isFinite(c.target)&&c.at>=c.target-300000&&c.at<c.target-CALL_CUTOFF_MS&&['verified','provisional'].includes(c.kind))deadlineCalls[id]=c;}catch{}
+function saveDeadlineCalls(){
+  deadlineCalls=Object.fromEntries(Object.entries(deadlineCalls).sort((a,b)=>b[1].target-a[1].target).slice(0,200));
+  try{localStorage.setItem(CALL_KEY,JSON.stringify(deadlineCalls));}catch{storageOK=false;}
+}
+function beforeCutoff(s,now){return now>=s.time&&now<s.target-CALL_CUTOFF_MS;}
+function deadlineDue(now){return activeMarkets(now).some(s=>beforeCutoff(s,now)&&s.target-now<=CALL_LEAD_MS&&!deadlineCalls[s.id]&&!marketState.rounds[s.id]?.prediction);}
+function freshQuoteDirection(q,now){
+  if(!q||!Number.isFinite(q.at)||q.at>now||now-q.at>5000||![q.up,q.down].every(x=>Number.isFinite(x)&&x>=0&&x<=1))return 0;
+  return Math.abs(q.up-q.down)>1e-6?Math.sign(q.up-q.down):0;
+}
+// The deadline direction is immutable for a market. Verified calls use the
+// original settlement path. Missing-target or quote-only calls are explicitly
+// provisional, never promoted to verified accuracy after the fact.
+function makeDeadlineCall(s,r,f,obs,q){
+  if(deadlineCalls[s.id]||r?.prediction)return false;
+  const now=Date.now();
+  if(!beforeCutoff(s,now))return false;
+  obs={...obs,now};
+  const due=s.target-now<=CALL_LEAD_MS;
+  if(r&&!r.manual&&f&&Number.isFinite(f.score)&&alertFresh(now)){
+    const forced=due&&![1,-1].includes(f.direction)&&f.score!==0;
+    const candidate=forced?{...f,direction:Math.sign(f.score)}:f;
+    if(Markets.updatePrediction(r,candidate,obs)){
+      const estimate=directionalEstimate(candidate);
+      r.prediction.deadlinePolicy=forced?'deadline-low-confidence':'early-direction';
+      r.prediction.estimatedProbability=estimate;
+      deadlineCalls[s.id]={direction:candidate.direction,at:now,target:s.target,kind:'verified',forced,estimate,entry:r.entry,marketId:r.marketId,verifiedAt:r.verifiedAt,calibrated:f.qualityCalibrated===true};
+      saveMarkets();saveDeadlineCalls();dirty=true;liveStructureDirty=true;
+      return true;
+    }
+  }
+  if(!due)return false;
+  const quoteDirection=freshQuoteDirection(q,now),spot=alertFresh(now)&&obs.eventTime>=s.time&&Number.isFinite(f?.score)&&f.score!==0?Math.sign(f.score):0;
+  const direction=quoteDirection||spot;if(!direction)return false;
+  deadlineCalls[s.id]={direction,at:now,target:s.target,kind:'provisional',source:quoteDirection?'Fresh Polymarket quote':'Fresh BTC trend (spot proxy)'};
+  saveDeadlineCalls();dirty=true;liveStructureDirty=true;
+  return false;
+}
+function deadlineReading(s,r,now){
+  const p=deadlineCalls[s.id],recorded=r?.prediction;
+  const call=p||(recorded&&beforeCutoff(s,recorded.at)?{...recorded,kind:'verified',estimate:recorded.estimatedProbability}:null);
+  if(call){
+    const left=Math.max(0,Math.ceil((s.target-call.at)/1000)),time=Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+    const label=call.kind==='provisional'?'PROVISIONAL ':call.forced?'DEADLINE CALL ':'CALLED ';
+    const valid=call.kind==='verified'&&!!recorded&&recorded.at===call.at&&recorded.direction===call.direction&&(!p||r.entry===p.entry&&r.marketId===p.marketId&&r.verifiedAt===p.verifiedAt);
+    const detail=fmt(call.at)+' · '+time+' left · '+(call.kind==='provisional'?(call.source+' · unverified, not scored'):!valid?'Original target changed or record unavailable · not scored':(Number.isFinite(call.estimate)?estimateText(call.estimate)+' estimated chance'+(call.calibrated?' (calibrated)':' (uncalibrated)'):'Verified target')+(call.forced?' · lower-confidence deadline call':''));
+    return {title:label+dirName(call.direction),detail,style:cls(call.direction)};
+  }
+  if(now>=s.target-CALL_CUTOFF_MS)return {title:'DEADLINE MISSED',detail:recorded?'Older call was made after the deadline.':'No usable directional data before 1:30. No late call or backdating.',style:'muted'};
+  return {title:'WAITING FOR CALL',detail:'Target 1:35 remaining · hard cutoff before 1:30.',style:'hold'};
+}
+
 
 const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
 const money=x=>Number.isFinite(x)?usd.format(x):'—';
@@ -192,13 +249,13 @@ function estimateText(p){
 }
 function updateMarketPredictions(prepared,now,current,quotes){
   marketForecasts={};
-  if(!alertFresh(now)){marketTrackers={};return;}
+  if(!alertFresh(now)){marketTrackers={};for(const s of current)makeDeadlineCall(s,marketState.rounds[s.id],null,{now,eventTime,receivedAt,venue,price,seq:tickSeq},quotes[PRIMARY_H]?.Polymarket);return;}
   let changed=false,learned=false,behaviorChanged=false;
   const obs={now,eventTime,receivedAt,venue,price,seq:tickSeq};
   const ids=new Set(current.map(r=>r.id));
   for(const id of Object.keys(marketTrackers))if(!ids.has(id))delete marketTrackers[id];
   for(const spec of current){
-    const r=marketState.rounds[spec.id];if(!r)continue;
+    const r=marketState.rounds[spec.id];if(!r){makeDeadlineCall(spec,null,baseForecasts[PRIMARY_H],obs,quotes[PRIMARY_H]?.Polymarket);continue;}
     const base=Markets.adjusted(baseForecasts[r.h],r,price,now);
     let f=base;
     if(base&&!r.manual&&r.verifiedAt<=now&&receivedAt>=r.verifiedAt){
@@ -220,7 +277,7 @@ function updateMarketPredictions(prepared,now,current,quotes){
     }
     if(window.BTCShadow)BTCShadow.capture(r,f,prepared,quotes[r.h]?.Polymarket,now);
     marketForecasts[r.id]=f;
-    changed=Markets.updatePrediction(r,f,obs)||changed;
+    changed=makeDeadlineCall(spec,r,r.manual?baseForecasts[PRIMARY_H]:f,obs,quotes[PRIMARY_H]?.Polymarket)||changed;
     if(!r.venue||!f)continue;
     const tracker=marketTrackers[r.id]||(marketTrackers[r.id]={});
     changed=Model.observeRound({monitors:{[r.h+'|'+r.time]:r}},r.h,tracker,f,obs,{officialMarket:true,directionalEstimate:directionalEstimate(f),calibrated:f.qualityCalibrated===true})||changed;
@@ -291,7 +348,7 @@ function recalc(){
   if(!fresh(now)||!recent){
     const issue=!fresh(now)?'Waiting for a fresh exchange trade':('Repairing candle history · '+window.missing.length+' missing minute'+(window.missing.length===1?'':'s'));
     if(historyIssue!==issue){historyIssue=issue;liveStructureDirty=true;}
-    forecasts={};baseForecasts={};marketForecasts={};tracker={};marketTrackers={};forecastProcessing=null;readyForDisplayAt=null;queueDisplay();return;
+    forecasts={};baseForecasts={};marketForecasts={};tracker={};marketTrackers={};forecastProcessing=null;readyForDisplayAt=null;for(const s of activeMarkets(now))makeDeadlineCall(s,marketState.rounds[s.id],null,{now,eventTime,receivedAt,venue,price,seq:tickSeq},modelQuoteFor(s,now));queueDisplay();return;
   }
   if(historyIssue){historyIssue='';liveStructureDirty=true;}
   repairFailures=0;
@@ -505,10 +562,10 @@ function marketCallout(s,r,f,now){
     if(f.qualityPromoted)reading+=' Validated challenger blend active.';
     if(!verified)reading='Unverified target. '+reading;
   }
-  return {lockTitle,lockDetail,lockClass,reading,agreement};
+  return {lockTitle,lockDetail,lockClass,reading,agreement,deadline:deadlineReading(s,r,now)};
 }
 function calloutHTML(key,x){
-  return '<div class="prediction-lock '+x.lockClass+'" id="liveLockState'+key+'"><span class="callout-label">LOCK PREDICTION</span><b id="liveLockTitle'+key+'">'+esc(x.lockTitle)+'</b><small id="liveLockDetail'+key+'">'+esc(x.lockDetail)+'</small></div>';
+  return '<div id="liveDeadlineState'+key+'" class="prediction-lock '+x.deadline.style+'"><span class="callout-label">DIRECTION CALL · BEFORE 1:30 LEFT</span><b id="liveDeadlineTitle'+key+'">'+esc(x.deadline.title)+'</b><small id="liveDeadlineDetail'+key+'">'+esc(x.deadline.detail)+'</small></div><div class="prediction-lock '+x.lockClass+'" id="liveLockState'+key+'"><span class="callout-label">71% CONFIDENCE LOCK</span><b id="liveLockTitle'+key+'">'+esc(x.lockTitle)+'</b><small id="liveLockDetail'+key+'">'+esc(x.lockDetail)+'</small></div>';
 }
 function aiReadingHTML(key,x){
   return '<div class="ai-reading"><div class="callout-label">AI READING</div><p id="liveAIReading'+key+'">'+esc(x.reading)+'</p><small id="liveMarketAgreement'+key+'">'+esc(x.agreement)+'</small></div>';
@@ -522,6 +579,8 @@ function updateFastReadings(now){
     liveText('liveMarketSignal'+key,f?dirName(f.direction):'WAITING','signal '+cls(f?.direction));
     const callout=marketCallout(s,r,f,now),lockEl=$('liveLockState'+key),lockClass='prediction-lock '+callout.lockClass;
     if(lockEl&&lockEl.className!==lockClass)lockEl.className=lockClass;
+    const deadlineEl=$('liveDeadlineState'+key),deadlineClass='prediction-lock '+callout.deadline.style;if(deadlineEl&&deadlineEl.className!==deadlineClass)deadlineEl.className=deadlineClass;
+    liveText('liveDeadlineTitle'+key,callout.deadline.title);liveText('liveDeadlineDetail'+key,callout.deadline.detail);
     liveText('liveLockTitle'+key,callout.lockTitle);
     liveText('liveLockDetail'+key,callout.lockDetail);
     liveText('liveAIReading'+key,callout.reading);
@@ -548,7 +607,7 @@ function renderFast(){
     const now=Date.now(),key=H.map(h=>Model.roundStart(now,h)).join('|');
     // A new round, lock, flip, verified target or freshness transition requires
     // immediate structural redraw. Between those events update only text/classes.
-    if(quoteDirty)recalc();
+    if(quoteDirty||deadlineDue(now))recalc();
     if(liveStructureDirty||key!==lastUI||fresh(now)!==lastFresh||alertFresh(now)!==lastLiveAlertFresh){render();return;}
     updateFastReadings(now);
   }finally{renderBusy=false;}
@@ -584,13 +643,13 @@ function render(){
   status('clock',fmt(Date.now()));status('price',money(price));status('age',eventTime?Math.max(0,(Date.now()-eventTime)/1000).toFixed(1)+'s':'—');status('latency',eventTime?'Exchange → browser: ~'+(receivedAt-eventTime)+' ms (clock-dependent)':'Exchange → browser: —');status('processing','Local tick processing: '+(processing===null?'—':processing.toFixed(3)+' ms'));
   status('predictionProcessing','Full prediction calculation: '+(forecastProcessing===null?'—':forecastProcessing.toFixed(3)+' ms')+' · 33 ms foreground display target');
   const p95=percentile95(processingSamples),displayP95=percentile95(displayDelaySamples);
-  status('qualityStatus','5m v1 · '+(qualityCache?qualityCache.rounds+' verified research rounds · '+(qualityCache.phases.some(x=>x.calibration.pass)?'calibration validated':'calibration collecting')+(qualityStorageOK?'':' · storage unavailable'):'Research loading')+(p95===null?'':' · calc p95 '+p95.toFixed(2)+' ms')+(displayP95===null?'':' · UI dispatch p95 '+displayP95.toFixed(1)+' ms')+(eventTime?' · feed ~'+(receivedAt-eventTime)+' ms':'')+(directBenchmark(Date.now())?' · TWAP live':''));
+  status('qualityStatus','5m v2 · '+(qualityCache?qualityCache.rounds+' verified research rounds · '+(qualityCache.phases.some(x=>x.calibration.pass)?'calibration validated':'calibration collecting')+(qualityStorageOK?'':' · storage unavailable'):'Research loading')+(p95===null?'':' · calc p95 '+p95.toFixed(2)+' ms')+(displayP95===null?'':' · UI dispatch p95 '+displayP95.toFixed(1)+' ms')+(eventTime?' · feed ~'+(receivedAt-eventTime)+' ms':'')+(directBenchmark(Date.now())?' · TWAP live':''));
   status('connection',fresh()?venue+' • '+(venue==='Coinbase'&&ws?.readyState===1?'WebSocket + REST':'REST fallback')+(marketError?' • '+marketError:''):marketError||'Waiting for fresh BTC data');
-  const now=Date.now();sampleExtras(now);processRounds(now);if(quoteDirty||!fresh(now)||!Object.keys(baseForecasts).length)recalc();
+  const now=Date.now();sampleExtras(now);processRounds(now);if(quoteDirty||deadlineDue(now)||!fresh(now)||!Object.keys(baseForecasts).length)recalc();
   const boundaryKey=H.map(h=>Model.roundStart(now,h)).join('|');if(lastUI!==boundaryKey){lastUI=boundaryKey;dirty=true;}
   const official=activeMarkets(now).map(s=>({spec:s,record:marketState.rounds[s.id],correction:chartCorrections[s.id],provisional:provisionalTargets.get(s.id),quote:quoteFor(s,now),benchmark:providerBenchmarks.get(s.id)}));
   const marketClass=s=>s.market==='Kalshi'?'kalshi':String(s.h);
-  const marketKey=JSON.stringify(official.filter(({spec})=>spec.market==='Polymarket'&&spec.h===PRIMARY_H).map(({spec:s,record:r,provisional:p})=>[s.id,venue,r?.entry,r?.verifiedAt,r?.manual,r?.source,r?.benchmarkKind,r?.prediction?.at,r?.lock?.at,r?.flipCount,r?.lastDirection,p?.entry,p?.source,marketStatus[s.id]]));
+  const marketKey=JSON.stringify(official.filter(({spec})=>spec.market==='Polymarket'&&spec.h===PRIMARY_H).map(({spec:s,record:r,provisional:p})=>[s.id,venue,deadlineCalls[s.id]?.at,r?.entry,r?.verifiedAt,r?.manual,r?.source,r?.benchmarkKind,r?.prediction?.at,r?.lock?.at,r?.flipCount,r?.lastDirection,p?.entry,p?.source,marketStatus[s.id]]));
   if(lastMarketHTMLKey!==marketKey){lastMarketHTMLKey=marketKey;
   $('marketForecast').innerHTML=official.filter(({spec})=>spec.market==='Polymarket'&&spec.h===PRIMARY_H).map(({spec:s,record:r,provisional:p,quote:q,benchmark:b})=>{
     const sec=Math.max(0,Math.ceil((s.target-now)/1000)),{ref,f,gap}=marketReading(s,r,p,now),l=r?.lock,flip=r?.flips?.at(-1),field=marketField(s);
@@ -599,7 +658,7 @@ function render(){
     const quoteHTML='<div class="quote-pair"><div><small id="liveUpLabel'+field+'">UP '+(q?.kind==='book'?'mid':'quote')+'</small><b class="up" id="liveUpQuote'+field+'">'+cents(q?.up)+'</b><small id="liveUpBook'+field+'">'+(q?.kind==='book'?'Bid '+cents(q.upBid)+' · Ask '+cents(q.upAsk):'')+'</small></div><div><small id="liveDownLabel'+field+'">DOWN '+(q?.kind==='book'?'mid':'quote')+'</small><b class="down" id="liveDownQuote'+field+'">'+cents(q?.down)+'</b><small id="liveDownBook'+field+'">'+(q?.kind==='book'?'Bid '+cents(q.downBid)+' · Ask '+cents(q.downAsk):'')+'</small></div></div><small id="liveQuoteAge'+field+'">'+esc(q?q.source+' · '+Math.max(0,Math.floor((now-q.at)/1000))+'s old':'Contract quote unavailable — retrying')+'</small>';
     const direct=r?.benchmarkKind==='chainlink-twap60'?directBenchmark(now):null,benchmark=direct?.price??(b&&now-b.at<15000?b.price:null);
     const link=r?.link||(s.slug?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m');
-    return '<section class="panel round-panel"><div class="sectiontop"><h2>'+esc(Markets.label(s))+' prediction</h2><span class="target-swatch target-'+marketClass(s)+'"></span></div><small>'+fmt(s.time)+' → '+fmt(s.target)+'</small><div class="target-price">'+(s.h===PRIMARY_H&&!ref?'Official target unavailable':money(ref?.entry))+'</div><small>'+esc(r?(r.manual?'User-entered price · unverified':'Official price to beat · '+(r.source||s.market)):p?'Provisional same-boundary close — not verified':(s.h===PRIMARY_H?'Awaiting official benchmark · live quotes remain available. '+(marketStatus[s.id]||'Retrying provider'):marketStatus[s.id]||'Waiting for provider target'))+'</small>'+quoteHTML+'<div class="row"><span>Live BTC spot · '+esc(venue)+'</span><span id="liveMarketSpot'+field+'">'+money(fresh()?price:null)+'</span></div>'+'<div class="row" id="liveBenchmarkRow'+field+'"'+(benchmark===null?' hidden':'')+'><span id="liveBenchmarkLabel'+field+'">'+(direct?'Chainlink 60s TWAP':'Provider benchmark')+'</span><span id="liveBenchmark'+field+'">'+money(benchmark)+'</span></div><div class="row"><span>Contract closes</span><span id="liveCountdown'+field+'">'+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'</span></div>'+calloutHTML(field,callout)+'<div id="liveMarketSignal'+field+'" class="signal '+cls(f?.direction)+'">'+(f?dirName(f.direction):'WAITING')+'</div>'+aiReadingHTML(field,callout)+'<div class="row"><span>Spot vs '+(r&&!r.manual?'official target':'unverified reference')+' (proxy)</span><span id="liveMarketGap'+field+'" class="'+cls(gap===null?0:Math.sign(gap))+'">'+(gap===null?'—':(gap>=0?'+':'−')+money(Math.abs(gap)))+'</span></div><div class="row"><span>Recorded prediction</span><span>'+ (r?.prediction?dirName(r.prediction.direction)+' · '+fmt(r.prediction.at):'—')+'</span></div>'+(flip?'<div class="flip-alert"><b>FLIP ALERT · '+dirName(flip.from)+' → '+dirName(flip.to)+'</b><small>'+fmt(flip.at)+' · '+r.flipCount+' this round</small>'+(l&&r.lastDirection===-l.direction?'<strong>Live direction opposes recorded lock.</strong>':'')+'</div>':'')+'<a href="'+esc(link)+'" target="_blank" rel="noopener">View market</a></section>';
+    return '<section class="panel round-panel"><div class="sectiontop"><h2>'+esc(Markets.label(s))+' prediction</h2><span class="target-swatch target-'+marketClass(s)+'"></span></div><small>'+fmt(s.time)+' → '+fmt(s.target)+'</small><div class="target-price">'+(s.h===PRIMARY_H&&!ref?'Official target unavailable':money(ref?.entry))+'</div><small>'+esc(r?(r.manual?'User-entered price · unverified':'Official price to beat · '+(r.source||s.market)):p?'Provisional same-boundary close — not verified':(s.h===PRIMARY_H?'Awaiting official benchmark · live quotes remain available. '+(marketStatus[s.id]||'Retrying provider'):marketStatus[s.id]||'Waiting for provider target'))+'</small>'+quoteHTML+'<div class="row"><span>Live BTC spot · '+esc(venue)+'</span><span id="liveMarketSpot'+field+'">'+money(fresh()?price:null)+'</span></div>'+'<div class="row" id="liveBenchmarkRow'+field+'"'+(benchmark===null?' hidden':'')+'><span id="liveBenchmarkLabel'+field+'">'+(direct?'Chainlink 60s TWAP':'Provider benchmark')+'</span><span id="liveBenchmark'+field+'">'+money(benchmark)+'</span></div><div class="row"><span>Contract closes</span><span id="liveCountdown'+field+'">'+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')+'</span></div>'+calloutHTML(field,callout)+'<div id="liveMarketSignal'+field+'" class="signal '+cls(f?.direction)+'">'+(f?dirName(f.direction):'WAITING')+'</div>'+aiReadingHTML(field,callout)+'<div class="row"><span>Spot vs '+(r&&!r.manual?'official target':'unverified reference')+' (proxy)</span><span id="liveMarketGap'+field+'" class="'+cls(gap===null?0:Math.sign(gap))+'">'+(gap===null?'—':(gap>=0?'+':'−')+money(Math.abs(gap)))+'</span></div>'+(flip?'<div class="flip-alert"><b>FLIP ALERT · '+dirName(flip.from)+' → '+dirName(flip.to)+'</b><small>'+fmt(flip.at)+' · '+r.flipCount+' this round</small>'+(l&&r.lastDirection===-l.direction?'<strong>Live direction opposes recorded lock.</strong>':'')+'</div>':'')+'<a href="'+esc(link)+'" target="_blank" rel="noopener">View market</a></section>';
   }).join('');}
   updateFastReadings(now);
   syncManualTarget(now);
@@ -676,8 +735,8 @@ function draw(){
 }
 $('range').onchange=()=>{dirty=true;draw();};
 $('connect').onclick=connectBackend;$('refresh').onclick=()=>{connectBTC();refresh(true);refreshMarketTargets(true);};
-$('reset').onclick=()=>{if(confirm('Erase only five-minute learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();learning=Learn.init();behaviorLearning=Patterns?.init()||null;saveBehavior();if(Quality){qualityState=Quality.init();qualityCache=Quality.build(qualityState);flushQuality();}lastAccuracyKey='';window.BTCShadow?.reset();saveLearning();lastLearningRender=-Infinity;baseForecasts={};marketForecasts={};marketTrackers={};marketAnnounced={};marketPolls.clear();chartCorrections={};saveCorrections();forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
-$('export').onclick=()=>{const blob=new Blob([JSON.stringify({...state,officialMarkets:marketState,continuousLearning:learning,behaviorPatternLearning:behaviorLearning,forecastQuality:qualityState,shadowResearch:window.BTCShadow?.export()},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='btc5m-learning.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$('reset').onclick=()=>{if(confirm('Erase only five-minute learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();deadlineCalls={};saveDeadlineCalls();learning=Learn.init();behaviorLearning=Patterns?.init()||null;saveBehavior();if(Quality){qualityState=Quality.init();qualityCache=Quality.build(qualityState);flushQuality();}lastAccuracyKey='';window.BTCShadow?.reset();saveLearning();lastLearningRender=-Infinity;baseForecasts={};marketForecasts={};marketTrackers={};marketAnnounced={};marketPolls.clear();chartCorrections={};saveCorrections();forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
+$('export').onclick=()=>{const blob=new Blob([JSON.stringify({...state,officialMarkets:marketState,deadlineCalls,continuousLearning:learning,behaviorPatternLearning:behaviorLearning,forecastQuality:qualityState,shadowResearch:window.BTCShadow?.export()},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='btc5m-learning.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 window.addEventListener('resize',()=>{dirty=true;draw();});if('ResizeObserver'in window)new ResizeObserver(()=>{dirty=true;draw();}).observe($('chart'));
 window.addEventListener('online',()=>{connectBTC();refresh(true);refreshMarketTargets(true);});document.addEventListener('visibilitychange',()=>{if(document.hidden){if(qualityTimer!==null)flushQuality();}else{connectBTC();refresh(true);refreshMarketTargets(true);render();dirty=true;draw();}});
 try{$('backendUrl').value=localStorage.getItem('btc5m:btc_backend_url')||'';}catch{}
@@ -688,6 +747,12 @@ function scheduleBoundaryRefresh(){
   setTimeout(()=>{refresh(true);refreshMarketTargets(true);dirty=true;render();scheduleBoundaryRefresh();},Math.max(1,next-now+150));
 }
 scheduleBoundaryRefresh();
+function scheduleCallDeadline(){
+  const now=Date.now(),s=activeMarkets(now)[0],due=s.target-CALL_LEAD_MS;
+  const next=now<due?due:s.target;
+  setTimeout(()=>{if(deadlineDue(Date.now()))recalc();renderFast();scheduleCallDeadline();},Math.max(1,next-now));
+}
+scheduleCallDeadline();
 setInterval(()=>{connectBTC();refresh();recoverOtherVenue();},5000);setInterval(()=>refreshMarketTargets(),1000);setInterval(()=>refreshMarketBooks(),1000);setInterval(render,1000);setInterval(()=>{if(performance.now()-lastFastPaint>=DISPLAY_MS-1)renderFast();},DISPLAY_IDLE_MS);setInterval(draw,100);
 
 // Read-only 5m forecast bridge. No credentials or account actions.
