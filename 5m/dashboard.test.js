@@ -82,6 +82,9 @@ test('five-minute dashboard uses its own targets, learning, chart and storage th
   assert.equal(run(s,'learning.captured'),countBeforePaint);assert.equal(run(s,'tickSeq'),tickBeforePaint);
   const oldId=run(s,'activeMarkets(Date.now())[0].id');
   assert.ok(run(s,'qualityState.pending['+JSON.stringify(oldId)+']'));
+  const savedDeadline=run(s,'JSON.stringify(deadlineCalls['+JSON.stringify(oldId)+'])');
+  assert.ok(savedDeadline);
+  assert.equal(run(s,'deadlineCalls['+JSON.stringify(oldId)+'].kind'),'verified');
   now=base+5*minute+1000;holdNewPoly=true;await run(s,'refresh(true)');await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
   assert.equal(run(s,'marketState.rounds[activeMarkets(Date.now())[0].id]'),undefined);
   assert.ok(run(s,'quoteFor(activeMarkets(Date.now())[0])')?.up!==null);
@@ -106,6 +109,7 @@ test('five-minute dashboard uses its own targets, learning, chart and storage th
   assert.equal(run(s,'qualityState.history.length'),1);
   assert.equal(run(s,"qualityState.history[0].h"),5);
   assert.equal(run(s,"marketState.history.length"),1);
+  assert.equal(run(s,'JSON.stringify(deadlineCalls['+JSON.stringify(oldId)+'])'),savedDeadline);
   assert.ok(reads.every(k=>k.startsWith('btc5m:')),reads.join(', '));
   assert.ok(writes.every(k=>k.startsWith('btc5m:')),writes.join(', '));
   for(const k of ['btcOfficialTargets_v1','btcAdaptivePredictor_learning_v7','btcContinuousLearning_v1','btc_shadow_v2'])assert.equal(store.get(k),'KEEP ORIGINAL');
