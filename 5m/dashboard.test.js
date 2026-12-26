@@ -99,9 +99,13 @@ test('five-minute dashboard uses its own targets, learning, chart and storage th
   assert.match(ids.get('marketForecast').innerHTML,/UNLOCKED|PAUSED/);
   assert.match(ids.get('marketForecast').innerHTML,/Waiting for a verified market target/);
 
-  // The public website route is paced even for a force-refresh. Manual
+  // The blocked website route is never called. Manual
   // references are local, never model-verified, and can be cleared.
   const newId=run(s,'activeMarkets(Date.now())[0].id');
+  assert.match(ids.get('marketForecast').innerHTML,/PROVISIONAL · official target unavailable/);
+  assert.ok(run(s,'openingReference(activeMarkets(Date.now())[0]).entry')>0);
+  assert.equal(run(s,'openingReference(activeMarkets(Date.now())[0]).kind'),'candle-ohlc');
+  assert.equal(run(s,'marketState.rounds[activeMarkets(Date.now())[0].id]'),undefined);
   ids.get('manualPrice').value='92601.23';ids.get('manualApply').onclick();
   assert.equal(run(s,'marketState.rounds['+JSON.stringify(newId)+'].entry'),92601.23);
   assert.equal(run(s,'marketState.rounds['+JSON.stringify(newId)+'].manual'),true);
@@ -116,9 +120,10 @@ test('five-minute dashboard uses its own targets, learning, chart and storage th
   const websiteCalls=requests.filter(u=>u.includes('polymarket.com/api/crypto/crypto-price')).length;
   await run(s,'refreshMarketTargets(true)');
   assert.equal(requests.filter(u=>u.includes('polymarket.com/api/crypto/crypto-price')).length,websiteCalls);
-  now+=15000;await run(s,'refresh(true)');await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
+  holdNewPoly=false;now+=15000;await run(s,'refresh(true)');await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
   assert.equal(run(s,'marketState.rounds[activeMarkets(Date.now())[0].id].entry'),92603);
-  assert.equal(run(s,'marketState.rounds[activeMarkets(Date.now())[0].id].source'),'Polymarket page');
+  assert.equal(run(s,'marketState.rounds[activeMarkets(Date.now())[0].id].source'),'Gamma');
+  assert.equal(websiteCalls,0);
   run(s,'flushQuality()'); // pagehide flushes the delayed quality write in the browser
   s=load();await new Promise(setImmediate);run(s,'render();draw()');
   assert.equal(run(s,'marketState.rounds[activeMarkets(Date.now())[0].id].entry'),92603);
