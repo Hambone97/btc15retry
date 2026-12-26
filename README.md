@@ -1,5 +1,11 @@
 # BTC Adaptive Predictor
 
+## v28 — frame-scheduled display and leaner feature extraction
+
+- Preserve the synchronous prediction on every accepted BTC trade and the same 5m/15m model calculations, 71% lock threshold, verified-target requirements and learning storage keys. The foreground dashboard coalesces presentation to the latest forecast on an animation frame, targeting approximately 33 ms between updates; an idle 100 ms timer checks freshness and updates the countdown. Quote-only recalculation is coalesced for 16 ms rather than 50 ms. Background browser throttling, feed delivery and rendering can exceed those targets.
+- Reduce temporary allocations in shared indicator and adaptive feature computation; retain numeric summation order and reject missing candle slots. All market and learning validation rules stay unchanged.
+- Dashboard status separates rolling calculation p95, local calculation-completion-to-DOM-update p95 (latest results only, not browser paint) and approximate external feed delay. Use the regression tests and local replay benchmark to validate results, not live accuracy guarantees.
+
 ## v27 — direct predictions, gap repair and verified cumulative outcomes
 
 - Compute the prediction on each accepted BTC tick directly, eliminating the per-tick worker clone/response and stale-result race. The shared indicator and adaptive feature calculations remain intact. Display readings and live contract quotes target a 75 ms foreground cadence; the chart targets 100 ms when dirty. The visible card is retained between ordinary ticks. Browser timers, feed delivery and mobile suspension vary.
