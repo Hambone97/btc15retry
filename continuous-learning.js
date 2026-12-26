@@ -46,23 +46,46 @@
   }
   function prepare(candles,price){
     if(!positive(price)||!Array.isArray(candles)||candles.length<60)return null;
-    const c=candles.slice(-60),v=c.map(x=>x.close);
-    if(v.some(x=>!positive(x))||c.some((x,i)=>!finite(x.time)||(i&&x.time-c[i-1].time!==M)))return null;
-    v[v.length-1]=price;
-    const absMoves=v.slice(1).map((x,i)=>Math.abs(x-v[i]));
-    const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
-    const move=Math.max(price*.000015,mean(absMoves.slice(-15)));
-    const recent=mean(absMoves.slice(-5)),older=mean(absMoves.slice(-45,-5));
+    // Walk exactly the last 60 validated minutes once. Avoid allocating
+    // temporary close/move arrays and recomputing the same 15-move sum.
+    // Individual sums retain their original left-to-right addition order.
+    const first=candles.length-60,lastIndex=candles.length-1;
+    let olderSum=0,recentSum=0,moveSum=0,rollingHigh=-Infinity,rollingLow=Infinity,previous;
+    for(let i=first;i<=lastIndex;i++){
+      const c=candles[i],j=i-first;
+      if(!positive(c.close)||!finite(c.time)||(j&&c.time-candles[i-1].time!==M))return null;
+      const v=i===lastIndex?price:c.close;
+      if(j>=15){
+        const d=Math.abs(v-previous);
+        if(j<=54)olderSum+=d;
+        if(j>=45)moveSum+=d;
+        if(j>=55)recentSum+=d;
+      }
+      if(j>=44&&j<=58){rollingHigh=Math.max(rollingHigh,v);rollingLow=Math.min(rollingLow,v);}
+      previous=v;
+    }
+    const move=Math.max(price*.000015,moveSum/15),recent=recentSum/5,older=olderSum/40;
     const volShift=Math.tanh(Math.log((recent+price*.000001)/(older+price*.000001)));
-    const ret=n=>Math.tanh((price-v.at(-1-n))/(move*Math.sqrt(n)));
-    const efficiency=clip((price-v.at(-16))/Math.max(move,absMoves.slice(-15).reduce((a,b)=>a+b,0)),-1,1);
-    const last=c.at(-1),high=positive(last.high)?Math.max(last.high,price):price,low=positive(last.low)?Math.min(last.low,price):price,open=positive(last.open)?last.open:price;
+    const ret=n=>Math.tanh((price-candles[lastIndex-n].close)/(move*Math.sqrt(n)));
+    const efficiency=clip((price-candles[lastIndex-15].close)/Math.max(move,moveSum),-1,1);
+    const last=candles[lastIndex],high=positive(last.high)?Math.max(last.high,price):price,low=positive(last.low)?Math.min(last.low,price):price,open=positive(last.open)?last.open:price;
     const range=Math.max(high-low,move*.2);
-    const closes=v.slice(-16,-1),rollingHigh=Math.max(...closes),rollingLow=Math.min(...closes);
     const rangePos=2*(price-rollingLow)/Math.max(move,rollingHigh-rollingLow)-1;
-    const closed=c.slice(0,-1).filter(x=>positive(x.volume)).slice(-21),volumes=closed.map(x=>x.volume),volumeKnown=volumes.length>=10;
-    const vol=volumeKnown?Math.tanh(Math.log(volumes.at(-1)/Math.max(.000001,mean(volumes.slice(0,-1))))):0;
-    return {price,time:c.at(-1).time,move,returns:[ret(1),ret(3),ret(5),ret(15),ret(30)],efficiency,volShift,rangePosition:Math.tanh(rangePos),
+    // Sum the most recent 20 usable closed volumes from oldest to newest,
+    // after finding which rows the original last-21-volume window contains.
+    let volumeCount=0,volumeFirst=lastIndex,latestVolume=0,volumeSum=0;
+    for(let i=lastIndex-1;i>=first&&volumeCount<21;i--){
+      const v=candles[i].volume;
+      if(!positive(v))continue;
+      if(!volumeCount)latestVolume=v;
+      volumeCount++;volumeFirst=i;
+    }
+    for(let i=volumeFirst,count=0;i<lastIndex&&count<volumeCount-1;i++){
+      const v=candles[i].volume;if(positive(v)){volumeSum+=v;count++;}
+    }
+    const volumeKnown=volumeCount>=10;
+    const vol=volumeKnown?Math.tanh(Math.log(latestVolume/Math.max(.000001,volumeSum/(volumeCount-1)))):0;
+    return {price,time:last.time,move,returns:[ret(1),ret(3),ret(5),ret(15),ret(30)],efficiency,volShift,rangePosition:Math.tanh(rangePos),
       body:clip((price-open)/range,-1,1),wickBalance:clip(((Math.min(open,price)-low)-(high-Math.max(open,price)))/range,-1,1),
       breakout:Math.tanh(price>rollingHigh?(price-rollingHigh)/move:price<rollingLow?(price-rollingLow)/move:0),vol,volumeKnown};
   }
