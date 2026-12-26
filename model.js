@@ -31,8 +31,10 @@
   function sharedFeatures(candles,price){
     const v=candles.map(c=>c.close);if(!Number.isFinite(price)||price<=0||v.length<60||v.some(x=>!Number.isFinite(x)||x<=0))return null;
     v[v.length-1]=price;
-    const prefix=v.slice(0,-1);
-    if(!emaCache||emaCache.prefix.length!==prefix.length||prefix.some((x,i)=>x!==emaCache.prefix[i])){
+    let samePrefix=emaCache?.prefix.length===v.length-1;
+    if(samePrefix)for(let i=0;i<v.length-1;i++)if(v[i]!==emaCache.prefix[i]){samePrefix=false;break;}
+    if(!samePrefix){
+      const prefix=v.slice(0,-1);
       const e12=emaSeries(prefix,12),e26=emaSeries(prefix,26),line=e12.map((x,i)=>x-e26[i]);
       emaCache={prefix,e9:emaSeries(prefix,9).at(-1),e21:emaSeries(prefix,21).at(-1),e12:e12.at(-1),e26:e26.at(-1),signal:emaSeries(line,9).at(-1)};
     }
@@ -40,7 +42,8 @@
     const e9=step(emaCache.e9,price,9),e21=step(emaCache.e21,price,21),macd=step(emaCache.e12,price,12)-step(emaCache.e26,price,26),hist=macd-step(emaCache.signal,macd,9);
     let gain=0,loss=0;for(let i=v.length-14;i<v.length;i++){const d=v[i]-v[i-1];gain+=Math.max(d,0);loss+=Math.max(-d,0);}
     const rsi=gain===0&&loss===0?50:loss===0?100:100-100/(1+gain/loss);
-    const meanMove=v.slice(-16).slice(1).reduce((sum,x,i)=>sum+Math.abs(x-v[v.length-16+i]),0)/15;
+    let moveSum=0;for(let i=v.length-15;i<v.length;i++)moveSum+=Math.abs(v[i]-v[i-1]);
+    const meanMove=moveSum/15;
     return {v,price,e9,e21,rsi,macd,hist,meanMove};
   }
   function horizonFeatures(shared,h){
