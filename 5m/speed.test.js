@@ -104,3 +104,26 @@ test('a pending quote timer is harmless after a new trade clears the dirty flag'
  h.run('trade(50070,Date.now(),"Coinbase","tick")');const n=h.run('processingSamples.length');
  h.advance(16);assert.doesNotThrow(()=>timer.fn());assert.equal(h.run('processingSamples.length'),n);
 });
+
+test('price endpoint observes rate limit Retry-After, does not retry on refresh, and recovers after cooldown',async()=>{
+ const h=harness();let calls=0;
+ h.context.getPrice=async()=>{calls++;if(calls===1)throw Object.assign(Error('HTTP 429'),{status:429,retryAfter:90000});return {openPrice:50001};};
+ const check=()=>h.run('priceEndpointJson("test",getPrice)');
+ await assert.rejects(check(),/rate limit/);
+ assert.equal(calls,1);
+ assert.equal(h.run('priceRetry.nextAt-Date.now()'),90000);
+ assert.equal(h.run('priceRetry.failures'),1);
+ h.advance(89999);await assert.rejects(check(),/paused/);assert.equal(calls,1);
+ h.advance(1);assert.equal((await check()).openPrice,50001);assert.equal(calls,2);
+ assert.equal(h.run('priceRetry.failures'),0);
+ await assert.rejects(check(),/paced/);assert.equal(calls,2);
+});
+test('failed cross-origin website requests back off exponentially without slowing quote/tick processing',async()=>{
+ const h=harness();let calls=0;h.context.getPrice=async()=>{calls++;throw TypeError('Failed to fetch');};
+ const check=()=>h.run('priceEndpointJson("test",getPrice)');
+ await assert.rejects(check(),/cross-origin/);assert.equal(h.run('priceRetry.nextAt-Date.now()'),60000);
+ h.run('trade(50070,Date.now(),"Coinbase","tick")');
+ assert.equal(h.run('Object.keys(marketForecasts).length'),1);
+ h.advance(60000);await assert.rejects(check(),/cross-origin/);assert.equal(h.run('priceRetry.nextAt-Date.now()'),120000);
+ assert.equal(calls,2);
+});
