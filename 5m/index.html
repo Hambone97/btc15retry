@@ -42,6 +42,12 @@ header #clock{font-size:13px}
 .ai-reading small{display:block;color:var(--muted);font-size:12px}
 .round-panel a{display:inline-block;margin-top:8px;font-size:12px}
 .round-panel,.round-panel *{animation:none!important;transition:none!important}
+.target-help summary{cursor:pointer;font-weight:650;font-size:14px}
+.target-help p{margin:8px 0 10px}
+.target-help .manual-grid{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
+.target-help input{width:100%;min-width:0}
+.target-help a{color:#91b9ff}
+.target-help small{display:block;line-height:1.4;margin-top:8px}
 /* Compact verified accuracy section; no diagnostic accordions. */
 .outcomes-panel h2{font-size:17px;margin:0 0 9px}
 .outcomes-panel .accuracy-totals{margin-bottom:0}
@@ -107,13 +113,21 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 </section>
 <div id="marketFlipAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
 <div id="marketForecast" class="market-grid"></div>
+<details class="panel target-help" id="targetHelp">
+  <summary>Price to beat unavailable? Enter a manual reference</summary>
+  <p class="muted">Open the exact Polymarket window and copy its displayed Price To Beat. This is not an automatically verified target; it never qualifies for verified scoring or a confidence lock.</p>
+  <a id="manualMarketLink" href="https://polymarket.com/" target="_blank" rel="noopener">Open this Polymarket market</a>
+  <small id="manualWindow" class="muted"></small>
+  <div class="manual-grid"><input id="manualPrice" type="number" min="0.01" step="any" inputmode="decimal" placeholder="Price to beat (USD)" aria-label="Price to beat in dollars"><button id="manualApply" type="button">Apply</button><button id="manualClear" type="button">Clear</button></div>
+  <small id="manualFeedback" role="status"></small><small id="targetFeedStatus" class="muted" role="status"></small>
+</details>
 <section class="panel" aria-labelledby="outcomeHistoryHeading">
   <h2 id="outcomeHistoryHeading">5-Minute Outcome History</h2>
   <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
   <p class="muted">Recent verified 5-minute results. Only independently tracked 5-minute outcomes count. Pending, unverified, expired and invalidated calls are excluded. The 71% confidence lock is tracked separately and may confirm after the early direction call.</p>
   <p id="patternProgress" class="muted">Pattern learner is loading…</p>
 </section>
-<details class="panel" style="font-size:13px"><summary>Optional private data backend</summary><p class="muted">Connect an already hosted server for Chainlink TWAP data. Enter the server token privately.</p><input id="backendUrl" type="url" placeholder="https://your-server" aria-label="Backend URL"><input id="backendToken" type="password" autocomplete="off" placeholder="Private dashboard token" aria-label="Private dashboard token"><button id="connect" type="button">Connect</button><div id="backendStatus" class="muted"></div></details>
+<details class="panel" style="font-size:13px"><summary>Optional private data backend</summary><p class="muted">Connect an already hosted authenticated server for official target requests and Chainlink TWAP data. Enter the server token privately.</p><input id="backendUrl" type="url" placeholder="https://your-server" aria-label="Backend URL"><input id="backendToken" type="password" autocomplete="off" placeholder="Private dashboard token" aria-label="Private dashboard token"><button id="connect" type="button">Connect</button><div id="backendStatus" class="muted"></div></details>
 <footer>Model signals are not guaranteed outcomes. No orders are executed by this predictor.</footer>
 
 <!-- Internal compatibility elements. Diagnostics and learning remain active,
@@ -122,8 +136,6 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
   <span id="age"></span><span id="latency"></span><span id="processing"></span><span id="predictionProcessing"></span>
   <div id="targetSync"></div><div id="targetLegend"></div>
   <select id="marketSelect"><option value="Polymarket|5">Polymarket 5m</option></select>
-  <input id="manualPrice" type="number" min="0.01" step="any"><small id="manualWindow"></small>
-  <button id="manualApply" type="button">Apply</button><button id="manualClear" type="button">Clear</button><div id="manualFeedback"></div>
   <div id="marketStats"></div><table><tbody id="marketHistory"></tbody></table>
   <div id="flipAnnouncement"></div><div id="forecast"></div><div id="alignment"></div>
   <div id="feeds"></div><div id="indicators"></div><div id="stats"></div><div id="storage"></div>
@@ -141,5 +153,5 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <script src="../model-promotion.js?v=1"></script>
 <script src="../mistake-analysis.js?v=1"></script>
 <script src="../signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=1"></script><script src="../pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=2"></script></body></html>
+<script src="shadow-research.js?v=1"></script><script src="../pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=3"></script></body></html>
 
