@@ -1,4 +1,4 @@
-# BTC 5-Minute Predictor (v2)
+# BTC 5-Minute Predictor (v3)
 
 A standalone dashboard under `/5m/`, using the v28 shared prediction engine and a dedicated Polymarket five-minute application, phase-calibration module and research storage. It does not replace the existing 15-minute site.
 
@@ -8,3 +8,5 @@ A standalone dashboard under `/5m/`, using the v28 shared prediction engine and 
 - All browser state uses `btc5m:` keys, including official targets, learning, calibration, pattern learning, research, chart corrections and optional backend configuration. This purposely starts a fresh cohort, leaving the existing predictor's data unchanged. Browser-local learning requires the dashboard to run; it is not a hosted always-on learner.
 - No orders are executed. The optional backend accepts only an explicitly provided configuration.
 - Test: from the repository root, run `node --test 5m/*.test.js`. Tests cover scope isolation, target/quote fallback and rollover, persistence, calibrated-model gates, verified accuracy and lock thresholds, and frame/quote scheduling.
+
+- The live website target request has persistent, exponential backoff on failure (60 seconds up to 10 minutes, honoring a longer Retry-After). Gamma contract metadata is refreshed independently, and the order-book stream remains live. The alternate Gamma list lookup is paced. A previous same-boundary published close remains provisional, never verified automatically. When the endpoint is inaccessible, the new manual reference control accepts the exact displayed price from that round or clears it. Manual values and quote-only calls do not qualify for verified accuracy or 71% locks. A private authenticated backend is required for the documented Chainlink TWAP feed.
