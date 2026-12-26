@@ -43,3 +43,64 @@ test('hidden dashboard avoids animation callbacks but continues accepting ticks 
  h.context.document.hidden=false;h.advance(5);h.run('trade(50071,Date.now(),"Coinbase","t2")');h.frame();
  assert.match(h.elements.get('price').textContent,/50,071/);
 });
+
+test('a weak verified model reading commits at 1:35, stays fixed, and does not pretend to meet the 71% threshold',()=>{
+ const h=harness(),r='marketState.rounds[activeMarkets(Date.now())[0].id]';
+ // No directional reading yet, then deadline falls within the same round.
+ h.advance(84999);
+ h.run('eventTime=receivedAt=Date.now();price=50000;tickSeq++;');
+ const invoke='makeDeadlineCall(activeMarkets(Date.now())[0],'+r+',{h:5,score:-.08,direction:0,agreement:8},{now:Date.now(),eventTime,receivedAt,venue,price,seq:tickSeq},null)';
+ assert.equal(h.run(invoke),false);
+ assert.equal(h.run(r+'.prediction'),null);
+ h.advance(1);
+ assert.equal(h.run(invoke),true);
+ assert.equal(h.run(r+'.prediction.direction'),-1);
+ assert.equal(h.run(r+'.prediction.deadlinePolicy'),'deadline-low-confidence');
+ assert.equal(h.run(r+'.target-'+r+'.prediction.at'),95000);
+ assert(h.run(r+'.prediction.estimatedProbability')<.71);
+ assert.equal(h.run(r+'.lock'),null);
+ const call=h.run('JSON.stringify(deadlineCalls)');
+ h.advance(1000);h.run('eventTime=receivedAt=Date.now();price=52000;tickSeq++');
+ h.run(invoke.replace('score:-.08,direction:0,agreement:8','score:.99,direction:1,agreement:99'));
+ assert.equal(h.run('JSON.stringify(deadlineCalls)'),call);
+ assert.match(h.run('deadlineReading(activeMarkets(Date.now())[0],'+r+',Date.now()).detail'),/1:35 left.*lower-confidence/);
+});
+test('when the official target or candle history is missing, only a fresh current-market quote can create a provisional deadline call',()=>{
+ const h=harness();h.advance(85000);
+ h.run('marketState.rounds={};const slot=activeMarkets(Date.now())[0];marketQuotes.set(slot.id,{up:.61,down:.39,at:Date.now(),kind:"book"});recalc();');
+ assert.equal(h.run('deadlineCalls[slot.id].direction'),1);
+ assert.equal(h.run('deadlineCalls[slot.id].kind'),'provisional');
+ assert.equal(h.run('deadlineCalls[slot.id].target-deadlineCalls[slot.id].at'),95000);
+ assert.equal(h.run('Object.keys(marketState.rounds).length'),0);
+ assert.match(h.run('deadlineReading(slot,null,Date.now()).detail'),/unverified, not scored/);
+ // Later publication in the same round must not swap in a different "early" call.
+ h.run('Markets.ingest(marketState,{...slot,marketId:slot.slug,entry:50001,sourceRank:2},Date.now());eventTime=receivedAt=Date.now();price=50000;tickSeq++;makeDeadlineCall(slot,marketState.rounds[slot.id],{h:5,score:-.9,direction:-1,agreement:90},{now:Date.now(),eventTime,receivedAt,venue,price,seq:tickSeq},null);');
+ assert.equal(h.run('marketState.rounds[slot.id].prediction'),null);
+ assert.equal(h.run('deadlineCalls[slot.id].direction'),1);
+ // Every subsequent market starts with its own independent call.
+ h.advance(95000);assert.equal(h.run('deadlineCalls[activeMarkets(Date.now())[0].id]'),undefined);
+});
+test('absent, stale and tied quotes do not manufacture a call; exact 1:30 and later are rejected',()=>{
+ const h=harness();h.advance(85000);
+ h.run('marketState.rounds={};const slot=activeMarkets(Date.now())[0];marketQuotes.set(slot.id,{up:.8,down:.2,at:Date.now()-5001,kind:"book"});recalc();');
+ assert.equal(h.run('deadlineCalls[slot.id]'),undefined);
+ h.run('marketQuotes.set(slot.id,{up:.5,down:.5,at:Date.now(),kind:"book"});recalc()');
+ assert.equal(h.run('deadlineCalls[slot.id]'),undefined);
+ h.advance(5000);h.run('marketQuotes.set(slot.id,{up:.8,down:.2,at:Date.now(),kind:"book"});recalc()');
+ assert.equal(h.run('deadlineCalls[slot.id]'),undefined);
+ assert.equal(h.run('deadlineReading(slot,null,Date.now()).title'),'DEADLINE MISSED');
+ h.advance(1000);h.run('recalc()');assert.equal(h.run('deadlineCalls[slot.id]'),undefined);
+});
+test('deadline is evaluated even without a new trade or quote tick by the idle render',()=>{
+ const h=harness();h.advance(84990);
+ h.run('marketState.rounds={};const slot=activeMarkets(Date.now())[0];marketQuotes.set(slot.id,{up:.39,down:.61,at:Date.now(),kind:"book"});');
+ assert.equal(h.run('deadlineDue(Date.now())'),false);
+ h.advance(10);assert.equal(h.run('deadlineDue(Date.now())'),true);
+ h.run('renderFast()');assert.equal(h.run('deadlineCalls[slot.id].direction'),-1);
+ assert.equal(h.run('deadlineDue(Date.now())'),false);
+});
+test('a pending quote timer is harmless after a new trade clears the dirty flag',()=>{
+ const h=harness();h.run('markQuoteDirty()');const timer=h.timers.find(t=>t.ms===16);
+ h.run('trade(50070,Date.now(),"Coinbase","tick")');const n=h.run('processingSamples.length');
+ h.advance(16);assert.doesNotThrow(()=>timer.fn());assert.equal(h.run('processingSamples.length'),n);
+});
