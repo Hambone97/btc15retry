@@ -92,7 +92,7 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
     <div class="accuracy-card accuracy-wrong"><small>WRONG / INCORRECT</small><strong class="down">0</strong></div>
     <div class="accuracy-comparison"><small>Waiting for verified outcomes</small></div>
   </div>
-  <p class="outcome-note">Verified cumulative totals · updates after each settled round</p>
+  <p class="outcome-note">Verified cumulative totals · provisional calls are never scored</p>
 </section>
 <section class="panel">
   <div class="sectiontop">
@@ -110,7 +110,7 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <section class="panel" aria-labelledby="outcomeHistoryHeading">
   <h2 id="outcomeHistoryHeading">5-Minute Outcome History</h2>
   <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
-  <p class="muted">Recent verified 5-minute results. Only independently tracked 5-minute outcomes count. Pending, unverified, expired and invalidated calls are excluded. Lock accuracy is tracked separately.</p>
+  <p class="muted">Recent verified 5-minute results. Only independently tracked 5-minute outcomes count. Pending, unverified, expired and invalidated calls are excluded. The 71% confidence lock is tracked separately and may confirm after the early direction call.</p>
   <p id="patternProgress" class="muted">Pattern learner is loading…</p>
 </section>
 <details class="panel" style="font-size:13px"><summary>Optional private data backend</summary><p class="muted">Connect an already hosted server for Chainlink TWAP data. Enter the server token privately.</p><input id="backendUrl" type="url" placeholder="https://your-server" aria-label="Backend URL"><input id="backendToken" type="password" autocomplete="off" placeholder="Private dashboard token" aria-label="Private dashboard token"><button id="connect" type="button">Connect</button><div id="backendStatus" class="muted"></div></details>
@@ -141,5 +141,5 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
 <script src="../model-promotion.js?v=1"></script>
 <script src="../mistake-analysis.js?v=1"></script>
 <script src="../signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=1"></script><script src="../pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=1"></script></body></html>
+<script src="shadow-research.js?v=1"></script><script src="../pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=1"></script><script src="app.js?v=2"></script></body></html>
 
