@@ -475,7 +475,7 @@ function marketCallout(s,r,f,now){
   const live=alertFresh(now)&&(!r?.venue||r.venue===venue),lock=verified?r.lock:null,d=f?.direction;
   const estimate=live?directionalEstimate(f):null;
   const agreement=Number.isFinite(estimate)?estimateText(estimate)+' estimated '+dirName(d)+(f.qualityCalibrated?' (calibrated)':' (uncalibrated)')+' · '+f.agreement+'% model agreement':f&&live?f.agreement+'% model agreement · no directional estimate':'Waiting for fresh model data';
-  let lockTitle='WATCHING',lockDetail='Locks on the first eligible tick at ≥71% model-estimated chance.',lockClass='hold';
+  let lockTitle='WATCHING',lockDetail='Requires sustained fresh ticks, target clearance and ≥71% estimate (78% after recent flips).',lockClass='hold';
   if(lock&&[1,-1].includes(lock.direction)){
     lockTitle='LOCKED '+dirName(lock.direction);lockClass=cls(lock.direction);
     lockDetail=fmt(lock.at)+' · '+(Number.isFinite(lock.estimatedProbability)?estimateText(lock.estimatedProbability)+(lock.calibrated?' calibrated estimate at lock':' model estimate at lock (uncalibrated)'):lock.agreement+'% agreement at legacy lock');
@@ -484,7 +484,7 @@ function marketCallout(s,r,f,now){
   }else if(!verified){lockTitle='UNLOCKED';lockDetail='Waiting for a verified market target.';lockClass='muted';}
   else if(!live||!f){lockTitle='PAUSED';lockDetail='Waiting for fresh, complete market data.';lockClass='muted';}
   else if(s.target-now<10000){lockTitle='UNLOCKED';lockDetail='Round ending; no new lock.';}
-  else if(Number.isFinite(estimate)&&estimate>=Model.MARKET_LOCK_PROBABILITY){lockDetail='Threshold reached; awaiting next eligible fresh tick.';}
+  else if(Number.isFinite(estimate)&&estimate>=Model.MARKET_LOCK_PROBABILITY){lockDetail='Minimum estimate reached; awaiting sustained confirmation and target clearance.';}
   let reading;
   if(!live)reading='Live signals paused — waiting for fresh same-venue trades.';
   else if(!f)reading=historyIssue||'Waiting for a complete candle history before reading the model.';
