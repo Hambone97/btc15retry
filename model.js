@@ -183,20 +183,18 @@
     const core=['ema','rsi','macd','momentum'].filter(k=>sign(forecast.factors?.[k]||0)===direction).length;
     const move=Number.isFinite(forecast.features?.meanMove)?Math.max(0,forecast.features.meanMove):0;
     const buffer=Math.max(m.entry*.0001,.5*move*Math.sqrt(Math.max(1,(m.target-obs.now)/M)));
-    // Official market locks use the existing score-derived directional
-    // probability estimate. It is not a calibrated probability of winning.
-    // Lock at the first eligible fresh observation rather than waiting for
-    // extra price-buffer/core-vote/hold-time conditions. Spot research keeps
-    // its original, separate high-agreement confirmation rule.
+    // Require fresh sustained evidence; recent confirmed flips raise the bar.
     const marketMode=options.officialMarket===true,estimate=options.directionalEstimate;
     const verified=!m.manual&&Number.isFinite(m.verifiedAt)&&m.verifiedAt>0&&m.verifiedAt<=obs.receivedAt&&m.verifiedAt<=obs.now&&Number.isFinite(m.entry)&&m.entry>0;
+    const recentFlip=(m.flips||[]).some(f=>obs.now-f.at>=0&&obs.now-f.at<30000);
+    const threshold=recentFlip?.78:MARKET_LOCK_PROBABILITY;
     const qualifies=marketMode
-      ? !m.lock&&verified&&direction===forecast.direction&&!!direction&&Number.isFinite(estimate)&&estimate>=MARKET_LOCK_PROBABILITY&&estimate<=1&&m.target-obs.now>=LOCK_MIN_LEFT
+      ? !m.lock&&verified&&direction===forecast.direction&&!!direction&&Number.isFinite(estimate)&&estimate>=threshold&&estimate<=1&&direction*(obs.price-m.entry)>=buffer&&m.target-obs.now>=LOCK_MIN_LEFT
       : !m.lock&&direction&&Math.abs(score)>=LOCK_SCORE&&core>=3&&direction*(obs.price-m.entry)>=buffer&&m.target-obs.now>=LOCK_MIN_LEFT;
-    const lockReady=marketMode?qualifies:sustain('lock',qualifies?direction:0);
+    const lockReady=sustain('lock',qualifies?direction:0);
     if(lockReady){
       m.lock={direction,at:obs.now,eventTime:obs.eventTime,price:obs.price,entry:m.entry,agreement:Math.round(Math.abs(score)*100),score,core,buffer:marketMode?0:buffer,result:'PENDING'};
-      if(marketMode){m.lock.estimatedProbability=estimate;m.lock.lockPolicy='first-71-estimate';m.lock.calibrated=options.calibrated===true;}
+      if(marketMode){m.lock.estimatedProbability=estimate;m.lock.lockPolicy='sustained-adaptive-v1';m.lock.threshold=threshold;m.lock.recentFlip=recentFlip;m.lock.calibrated=options.calibrated===true;}
       changed=true;t.lock=null;
     }
     return changed;
