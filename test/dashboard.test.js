@@ -2,8 +2,8 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
-const minute=60000,base=Date.UTC(2026,11,24,20,30);
-test('dashboard renders only verified 15m card and guide while both horizons learn independently',async()=>{
+const minute=60000,base=Date.UTC(2026,11,28,20,30);
+test('dashboard renders both market cards, overlays and separate verified results',async()=>{
   let now=base+1000;const store=new Map(),ids=new Map(),strokes=[];
   const ctx=new Proxy({stroke(){strokes.push(this.strokeStyle);}},{
     get:(o,k)=>k in o?o[k]:()=>{}
@@ -52,10 +52,22 @@ test('dashboard renders only verified 15m card and guide while both horizons lea
   assert.equal(run(s,'Object.keys(marketState.rounds).length'),2);
   const card=ids.get('marketForecast').innerHTML;
   assert.ok(card.includes('Polymarket 15m prediction'));assert.ok(card.includes('$92,505.00'));
-  assert.ok(!card.includes('Polymarket 5m prediction'));assert.ok(!card.includes('Kalshi'));
-  assert.ok(strokes.includes('#c694ff'));assert.ok(!strokes.includes('#53c9ff'));assert.ok(!strokes.includes('#f2a05b'));
+  assert.ok(card.includes('Polymarket 5m prediction'));assert.ok(card.includes('$92,503.00'));assert.ok(!card.includes('Kalshi'));
+  assert.ok(strokes.includes('#c694ff'));assert.ok(strokes.includes('#53c9ff'));assert.ok(!strokes.includes('#f2a05b'));
   assert.ok(ids.get('chartStatus').textContent.includes('candles'));
   assert.ok(card.includes('UP mid'));
+  assert.match(card,/liveCountdownPolymarket5/);
+  assert.match(card,/liveCountdownPolymarket15/);
+  for(const range of ['5','15','60']){
+    strokes.length=0;ids.get('range').value=range;ids.get('range').onchange();
+    assert.match(ids.get('chartStatus').textContent,new RegExp('^'+range+' one-minute'));
+    for(const color of ['#53c9ff','#c694ff','#ffb35c','#70e1d5','#f1f5f9','#9caabd'])assert.ok(strokes.includes(color),'missing '+color+' in '+range+' minute chart');
+  }
+  assert.doesNotMatch(read('index.html'),/<option value="(120|240)">/);
+  assert.match(read('index.html'),/<option value="15" selected>/);
+  assert.equal(run(s,"chartEMA([{time:0,close:1},{time:60000,close:2},{time:180000,close:3}],2).length"),1);
+  assert.equal(run(s,"chartTrend([{time:0,close:2},{time:60000,close:4},{time:180000,close:8}])[1].value"),8);
+
   failHistory=true;await run(s,'refresh(true)');failHistory=false;run(s,'render()');
   assert.match(ids.get('connection').textContent,/History repair retrying/);
   assert.ok(ids.get('price').textContent.includes('$92,500'));
@@ -64,8 +76,7 @@ test('dashboard renders only verified 15m card and guide while both horizons lea
   assert.equal(run(s,"chartCorrections[Markets.active(Date.now())[1].id]"),92506);
   assert.equal(run(s,"marketState.rounds[Markets.active(Date.now())[1].id].entry"),92505);
   ids.get('manualClear').onclick();assert.equal(run(s,"chartCorrections[Markets.active(Date.now())[1].id]"),undefined);
-  // Rapid distinct trades reach both numerical models; the visible 15m card
-  // and internal 5m horizon share the same fresh observation.
+  // Rapid distinct trades reach both numerical models; the visible 15m and 5m cards share the same fresh observation.
   const beforeEMA=run(s,'forecasts[5].features.e9');
   now+=10;run(s,"trade(92520,Date.now(),'Coinbase',70001)");
   assert.notEqual(run(s,'forecasts[5].features.e9'),beforeEMA);
@@ -75,9 +86,9 @@ test('dashboard renders only verified 15m card and guide while both horizons lea
   assert.notEqual(run(s,'marketForecasts[Markets.active(Date.now())[1].id].score'),firstMarket);
   assert.equal(run(s,'tracker[5].seq'),run(s,'tickSeq'));assert.equal(run(s,'tracker[15].seq'),run(s,'tickSeq'));
   const countBeforePaint=run(s,'learning.captured'),tickBeforePaint=run(s,'tickSeq');
-  ids.set('liveMarketSpotPolymarket15',{textContent:'',className:''});run(s,'renderFast();renderFast()');
+  ids.set('liveMarketSpotPolymarket5',{textContent:'',className:''});ids.set('liveMarketSpotPolymarket15',{textContent:'',className:''});run(s,'renderFast();renderFast()');
   assert.equal(ids.get('price').textContent,'$92,540.00');
-  assert.equal(ids.get('liveMarketSpotPolymarket15').textContent,'$92,540.00');
+  assert.equal(ids.get('liveMarketSpotPolymarket15').textContent,'$92,540.00');assert.equal(ids.get('liveMarketSpotPolymarket5').textContent,'$92,540.00');
   assert.equal(run(s,'learning.captured'),countBeforePaint);assert.equal(run(s,'tickSeq'),tickBeforePaint);
   const oldId=run(s,'Markets.active(Date.now())[0].id');
   now=base+5*minute+1000;holdNewPoly=true;await run(s,'refresh(true)');await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
@@ -87,6 +98,12 @@ test('dashboard renders only verified 15m card and guide while both horizons lea
   assert(run(s,'marketState.history.some(r=>r.id==='+JSON.stringify(oldId)+')'));
   assert.equal(run(s,"Learn.report(learning,'Spot|5').rounds"),1);
   assert.equal(run(s,"Learn.report(learning,'Polymarket|5').rounds"),1);
+  const verified=run(s,"Markets.spec('Polymarket',5,"+String(base-5*minute)+")");
+  s.verifiedFixture={...verified,entry:92500,verifiedAt:verified.time+1000,resolvedAt:verified.target,actual:-1,prediction:{direction:1,at:verified.time+2000,result:'INCORRECT'}};
+  run(s,'marketState.history.unshift(verifiedFixture);renderAccuracy()');
+  assert.match(ids.get('accuracyTotals5').innerHTML,/WRONG \/ INCORRECT<\/small><strong class="down">[1-9]/);
+  assert.match(ids.get('accuracyHistory').innerHTML,/5m · DOWN/);
+  assert.match(ids.get('accuracyTotals').innerHTML,/WRONG \/ INCORRECT<\/small><strong class="down">0/);
   webFallback=true;await run(s,'refreshMarketTargets(true)');run(s,'render();draw()');
   assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[0].id].entry'),92603);
   assert.equal(run(s,'marketState.rounds[Markets.active(Date.now())[0].id].source'),'Polymarket page');
