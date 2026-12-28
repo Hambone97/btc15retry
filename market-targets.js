@@ -4,7 +4,8 @@
   else root.BTCMarketTargets=api;
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  const M=60000,RECOVERY=4*60*M,MIN_LEFT=10000;
+  const M=60000,RECOVERY=4*60*M,SETTLEMENT_RETRY=24*60*M,MIN_LEFT=10000;
+  const COHORT_START=Date.UTC(2026,11,27,7,0);
   const markets=[['Polymarket',5],['Polymarket',15]];
   const n=x=>(typeof x==='number'||(typeof x==='string'&&x.trim()!==''))&&Number.isFinite(Number(x))?Number(x):null;
   const positive=x=>{const v=n(x);return v!==null&&v>0?v:null;};
@@ -169,6 +170,15 @@
     const exit=now>=s.target&&data.completed===true&&data.incomplete!==true?positive(data.closePrice):null;
     return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual:entry!==null&&exit!==null?(exit>=entry?1:-1):null,source:'Polymarket page',sourceRank:1,benchmarkPrice:positive(data.currentPrice??data.current_price),benchmarkAt:Number.isFinite(timestamp)?timestamp:null};
   }
+  // An exact, explicitly resolved binary market can publish the winner even
+  // when its completed dollar price is absent. Never use live odds as outcomes.
+  function resolvedPolyDirection(m){
+    if(!m||m.closed!==true||!(m.resolved===true||[m.umaResolutionStatus,m.resolutionStatus,m.resolution_status,m.status].some(x=>String(x).toLowerCase()==='resolved')))return null;
+    const labels=array(m.outcomes).map(x=>String(x).toLowerCase()),prices=array(m.outcomePrices??m.outcome_prices).map(probability);
+    const up=labels.indexOf('up'),down=labels.indexOf('down');
+    if(labels.length!==2||prices.length!==2||up<0||down<0)return null;
+    return prices[up]===1&&prices[down]===0?1:prices[up]===0&&prices[down]===1?-1:null;
+  }
   function parse(s,data,now){
     if(!s||now<s.time)return null;
     if(s.market==='Polymarket'){
@@ -183,9 +193,13 @@
       const mm=(event.markets||[]).find(m=>m.slug===s.slug)||((event.markets||[]).length===1?event.markets[0]:null);
       const nested=metadata(mm?.eventMetadata??mm?.event_metadata);
       const entry=[meta.priceToBeat,meta.price_to_beat,nested.priceToBeat,nested.price_to_beat,event.priceToBeat,event.price_to_beat,mm?.priceToBeat,mm?.price_to_beat].map(positive).find(x=>x!==null)??null;
-      const exit=now>=s.target?positive(meta.finalPrice??meta.final_price):null;
-      const actual=entry!==null&&exit!==null?(exit>=entry?1:-1):null;
-      return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit,actual,source:'Gamma',sourceRank:2,benchmarkKind:benchmark(event).includes('btc-usd-twap-60s-streams')?'chainlink-twap60':null,quote:parsePolyQuote(event,s,now)};
+      const exit=now>=s.target?[meta.finalPrice,meta.final_price,nested.finalPrice,nested.final_price,event.finalPrice,event.final_price,mm?.finalPrice,mm?.final_price].map(positive).find(x=>x!==null)??null:null;
+      const winner=now>=s.target?resolvedPolyDirection(mm):null;
+      const priceDirection=entry!==null&&exit!==null?(exit>=entry?1:-1):null;
+      // Contradictory official fields are not safe to score until corrected.
+      const conflict=winner!==null&&priceDirection!==null&&winner!==priceDirection;
+      const actual=conflict?null:winner??priceDirection;
+      return {...s,marketId:s.slug,link:'https://polymarket.com/event/'+s.slug,entry,exit:conflict?null:exit,actual,settlementConflict:conflict,source:'Gamma',sourceRank:2,benchmarkKind:benchmark(event).includes('btc-usd-twap-60s-streams')?'chainlink-twap60':null,quote:parsePolyQuote(event,s,now)};
     }
     const candidates=Array.isArray(data?.markets)?data.markets:[data?.market].filter(Boolean);
     const valid=candidates.filter(m=>typeof m?.ticker==='string'&&m.ticker.startsWith('KXBTC15M-')&&date(m.close_time)===s.target);
@@ -201,7 +215,8 @@
     return {...s,marketId:market.ticker,link:'https://kalshi.com/markets/kxbtc15m/'+encodeURIComponent(market.ticker.toLowerCase()),entry,actual,exit,source:'Kalshi API',sourceRank:2,quote:parseKalshiQuote(market,s,now)};
   }
   async function fetchTarget(s,get,now=Date.now(),onPartial=()=>{}){
-    const valid=d=>d&&d.entry!==null;
+    const valid=d=>d&&positive(d.entry)!==null;
+    const settled=d=>d&&(d.actual===1||d.actual===-1||positive(d.exit)!==null);
     if(s.market==='Kalshi'){
       // Exact single-market lookups avoid listing cache delay. Use both
       // documented API hosts and verify returned close time, never a guessed target.
@@ -228,7 +243,8 @@
     async function gamma(){
       let first=null,lastError=null;
       for(const uri of [url(s),gammaQuery(s)]){
-        try{const raw=await get(uri),r=parse(s,raw,now);if(r){event=raw;if(now<s.target)onPartial(r);if(!first||valid(r))first=r;if(valid(r))return r;}}
+        try{const raw=await get(uri),r=parse(s,raw,now);if(r){event=raw;if(now<s.target)onPartial(r);if(!first||settled(r)&&!settled(first)||valid(r)&&!valid(first)&&!settled(first))first=r;
+          if(now<s.target?valid(r):valid(r)&&settled(r))return r;}}
         catch(e){lastError=e;}
       }
       if(first)return first;if(lastError)throw lastError;return null;
@@ -239,9 +255,11 @@
     const validData=data.filter(valid).sort((a,b)=>(b.sourceRank||0)-(a.sourceRank||0));
     const best=validData[0];
     if(best){
-      const complete=validData.find(r=>r.actual!==null&&Math.abs(r.entry-best.entry)<1e-7);
-      return best.actual===null&&complete?{...best,actual:complete.actual,exit:complete.exit}:best;
+      if(best.settlementConflict)return best;
+      const complete=data.find(r=>settled(r)&&(r.entry===null||Math.abs(r.entry-best.entry)<1e-7));
+      return !settled(best)&&complete?{...best,actual:complete.actual,exit:complete.exit}:best;
     }
+    if(now>=s.target){if(data.some(r=>r.settlementConflict))return data.find(r=>r.settlementConflict);const complete=data.find(settled);if(complete)return complete;}
     if(now<s.target&&event){
       try{const prior=spec('Polymarket',s.h,s.time-s.h*M),r=boundaryFallback(s,event,await get(url(prior)),now);if(r){onPartial(r);return r;}}catch{}
     }
@@ -258,7 +276,7 @@
     const row=stats[key(r.market,r.h)];if(!row)return;
     for(const kind of ['prediction','lock']){const result=verifiedResult(r,r[kind]);if(result)row[kind][result]++;}
   }
-  function init(){return {version:1,rounds:{},stats:Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:empty(),lock:empty()}])),history:[],verifiedStats:verifiedBlank()};}
+  function init(){return {version:1,rounds:{},stats:Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:empty(),lock:empty()}])),history:[],verifiedStats:verifiedBlank(),cohortStart:COHORT_START,cohortStats:verifiedBlank()};}
   function restore(old){
     const out=init();if(old?.version!==1)return out;
     for(const [m,h] of markets)for(const kind of ['prediction','lock'])for(const k of Object.keys(empty())){
@@ -280,11 +298,15 @@
     out.history=Array.isArray(old.history)?old.history.filter(r=>spec(r?.market,r?.h,r?.time)&&positive(r.entry)!==null).slice(0,1000):[];
     // Old aggregate counters included manual calls, so rebuild once from
     // retained verified history only; later totals survive history pruning.
-    const saved=old.verifiedStats,keys=Object.keys(out.verifiedStats);
-    if(saved&&keys.every(k=>['prediction','lock'].every(kind=>['correct','incorrect'].every(result=>Number.isSafeInteger(saved[k]?.[kind]?.[result])&&saved[k][kind][result]>=0)))){
-      for(const k of keys)for(const kind of ['prediction','lock'])for(const result of ['correct','incorrect'])out.verifiedStats[k][kind][result]=saved[k][kind][result];
-    }else{
-      const ids=new Set();for(const r of out.history){if(![1,-1].includes(r.actual)||ids.has(r.id))continue;ids.add(r.id);countVerified(out.verifiedStats,r);}
+    const rebuilt=verifiedBlank(),cohort=verifiedBlank(),ids=new Set();
+    for(const r of out.history){
+      if(![1,-1].includes(r.actual)||ids.has(r.id))continue;ids.add(r.id);
+      countVerified(rebuilt,r);if(r.time>=COHORT_START)countVerified(cohort,r);
+    }
+    for(const k of Object.keys(rebuilt))for(const kind of ['prediction','lock'])for(const result of ['correct','incorrect']){
+      const saved=old.verifiedStats?.[k]?.[kind]?.[result],savedCohort=old.cohortStart===COHORT_START?old.cohortStats?.[k]?.[kind]?.[result]:null;
+      out.verifiedStats[k][kind][result]=Math.max(rebuilt[k][kind][result],Number.isSafeInteger(saved)&&saved>=0?saved:0);
+      out.cohortStats[k][kind][result]=Math.max(cohort[k][kind][result],Number.isSafeInteger(savedCohort)&&savedCohort>=0?savedCohort:0);
     }
     return out;
   }
@@ -298,16 +320,39 @@
     }
     r.actual=actual;r.exit=exit;r.resolvedAt=now;
     if(state.verifiedStats)countVerified(state.verifiedStats,r);
+    if(state.cohortStats&&r.time>=COHORT_START)countVerified(state.cohortStats,r);
     state.history.unshift(r);state.history=state.history.slice(0,1000);
     delete state.rounds[r.id];
   }
   function ingest(state,data,now){
     if(!data)return false;
     const s=spec(data.market,data.h,data.time);
-    if(!s||data.id!==s.id||data.target!==s.target||now<s.time||typeof data.marketId!=='string'||positive(data.entry)===null)return false;
+    if(!s||data.id!==s.id||data.target!==s.target||now<s.time||typeof data.marketId!=='string')return false;
     if(s.market==='Polymarket'&&data.marketId!==s.slug||s.market==='Kalshi'&&!data.marketId.startsWith('KXBTC15M-'))return false;
     let r=state.rounds[s.id],changed=false;
-    if(!r&&state.history.some(x=>x.id===s.id&&x.actual!==null&&x.actual!==undefined))return false;
+    if(!r&&state.history.some(x=>x.id===s.id&&[1,-1].includes(x.actual)))return false;
+    const expired=!r&&now>=s.target?state.history.find(x=>x.id===s.id&&recoverable(x,now)):null;
+    const previous=r||expired;
+    // A verified, recorded target can be paired with a later official winner
+    // or completed price for this exact contract. No new/backdated prediction.
+    const publishedEntry=positive(data.entry);
+    if(publishedEntry===null){
+      if(!previous||previous.manual||!Number.isFinite(previous.verifiedAt)||previous.verifiedAt>=s.target||now<s.target||previous.marketId!==data.marketId||(![1,-1].includes(data.actual)&&positive(data.exit)===null))return false;
+      data={...data,entry:previous.entry};
+    }
+    if(now>=s.target&&![1,-1].includes(data.actual)&&positive(data.exit)!==null)data={...data,actual:data.exit>=data.entry?1:-1};
+    if(expired&&[1,-1].includes(data.actual)&&expired.marketId===data.marketId&&Math.abs(expired.entry-data.entry)<1e-7){
+      // Recover a previously expired call, once. Keep its original timestamps
+      // and do not resurrect invalidated or manually entered targets.
+      r={...expired,actual:null,exit:null,resolvedAt:null};
+      for(const kind of ['prediction','lock']){
+        const call=r[kind];if(call?.result!=='EXPIRED')continue;
+        r[kind]={...call,result:'PENDING',exit:null,resolvedAt:null};
+        const counts=state.stats[key(r.market,r.h)][kind];counts.expired=Math.max(0,counts.expired-1);
+      }
+      state.history=state.history.filter(x=>x!==expired);state.rounds[s.id]=r;changed=true;
+    }
+    if(!r&&now>=s.target)return false;
     if(r&&r.marketId!==data.marketId&&!r.manual)return false;
     const rank=Number.isFinite(data.sourceRank)?data.sourceRank:2,priorRank=r?.manual?0:r?(r.sourceRank??2):0;
     if(r&&rank<priorRank&&Math.abs(r.entry-data.entry)>1e-7)return false;
@@ -339,6 +384,18 @@
     state.rounds[s.id]={...s,marketId:s.slug||'MANUAL',link:s.slug?'https://polymarket.com/event/'+s.slug:'https://kalshi.com/markets/kxbtc15m',entry,publishedAt:now,manual:true,venue:null,prediction:null,lock:null,flips:[],flipCount:0,lastDirection:0};
     return true;
   }
+  function recoverable(r,now){
+    return r&&!r.manual&&Number.isFinite(r.verifiedAt)&&r.verifiedAt>=r.time&&r.verifiedAt<r.target&&now>=r.target&&now-r.target<=SETTLEMENT_RETRY&&r.actual==null&&['prediction','lock'].some(k=>{
+      const p=r[k];return p?.result==='EXPIRED'&&[1,-1].includes(p.direction)&&Number.isFinite(p.at)&&p.at>=r.verifiedAt&&p.at<r.target;
+    });
+  }
+  function settlementCandidates(state,now){
+    const settled=new Set(state.history.filter(r=>[1,-1].includes(r.actual)).map(r=>r.id));
+    const candidates=new Map();
+    for(const r of Object.values(state.rounds))if(!r.manual&&r.target<=now&&!settled.has(r.id))candidates.set(r.id,r);
+    for(const r of state.history)if(!settled.has(r.id)&&!candidates.has(r.id)&&recoverable(r,now))candidates.set(r.id,r);
+    return [...candidates.values()].sort((a,b)=>b.target-a.target);
+  }
   function expire(state,now){
     let changed=false;
     for(const r of Object.values(state.rounds))if(now>r.target+RECOVERY){finish(state,r,null,null,now,'EXPIRED');changed=true;}
@@ -358,6 +415,6 @@
     r.venue=obs.venue;r.prediction={direction:f.direction,at:obs.now,agreement:f.agreement,price:obs.price,result:'PENDING'};
     if(!r.lastDirection)r.lastDirection=f.direction;return true;
   }
-  return {M,RECOVERY,markets,spec,active,label,key,url,webPriceUrl,kalshiAlternate,kalshiTicker,kalshiSingle,gammaQuery,parsePolyQuote,parseKalshiQuote,parseBook,parseSocketQuotes,socketBookUpdates,fetchPolyBooks,boundaryFallback,parse,parseWebPrice,fetchTarget,init,restore,verifiedResult,ingest,manualTarget,expire,adjusted,updatePrediction};
+  return {M,RECOVERY,COHORT_START,SETTLEMENT_RETRY,settlementCandidates,markets,spec,active,label,key,url,webPriceUrl,kalshiAlternate,kalshiTicker,kalshiSingle,gammaQuery,parsePolyQuote,parseKalshiQuote,parseBook,parseSocketQuotes,socketBookUpdates,fetchPolyBooks,boundaryFallback,parse,parseWebPrice,fetchTarget,init,restore,verifiedResult,ingest,manualTarget,expire,adjusted,updatePrediction};
 });
 

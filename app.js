@@ -79,7 +79,7 @@ function ingestTargets(items){
   if(changed){
     for(const r of Object.values(marketState.rounds))if(!r.manual&&Learn.invalidateChangedMarket(learning,{scope:r.market+'|'+r.h,time:r.time,entry:r.entry,marketId:r.marketId},now))saveLearning();
     if(Learn.resolveMarkets(learning,marketState.history,now))saveLearning();
-    saveMarkets();dirty=true;liveStructureDirty=true;recalc();
+    saveMarkets();dirty=true;liveStructureDirty=true;renderAccuracy();recalc();
   }
 }
 function markQuoteDirty(){
@@ -141,7 +141,7 @@ async function refreshMarketBooks(force=false){
 async function refreshMarketTargets(force=false){
   const now=Date.now();
   if(Markets.expire(marketState,now)){saveMarkets();dirty=true;}
-  const current=Markets.active(now),old=Object.values(marketState.rounds).filter(r=>r.target<=now);
+  const current=Markets.active(now),old=Markets.settlementCandidates(marketState,now);
   const tail=old.length?Array.from({length:Math.min(4,old.length)},(_,i)=>old[(marketCursor+i)%old.length]):[];
   marketCursor+=tail.length;
   const requests=[...current,...tail.map(r=>Markets.spec(r.market,r.h,r.time))];
@@ -152,7 +152,7 @@ async function refreshMarketTargets(force=false){
   for(const id of marketPolls.keys())if(!wanted.has(id))marketPolls.delete(id);
   for(const [id,p] of marketRequests)if(!wanted.has(id)||now-p.at>19000){if(wanted.has(id)&&p.backend)backendCooldownUntil=now+30000;marketRequests.delete(id);}
   const due=requests.filter(r=>{
-    const record=marketState.rounds[r.id],delay=r.target<=now?10000:!record||record.manual?2500:5000;
+    const record=marketState.rounds[r.id],delay=r.target<=now?(record?10000:60000):!record||record.manual?2500:5000;
     return !marketRequests.has(r.id)&&(force||now-(marketPolls.get(r.id)||0)>=delay);
   });
   if(!due.length){refreshMarketBooks(force);return;}
@@ -558,17 +558,26 @@ function verifiedResults(history){
 let lastAccuracyKey='',lastMarketHTMLKey='';
 function renderAccuracy(){
   const list=$('accuracyHistory'),totals=$('accuracyTotals');if(!list||!totals)return;
-  const history=marketState.history,first=history[0],reports=Patterns&&behaviorLearning?[Patterns.report(behaviorLearning,15)]:[];
-  const total=marketState.verifiedStats?.['Polymarket|15'];
-  const key=[history.length,first?.id,first?.resolvedAt,first?.prediction?.result,first?.lock?.result,total?.prediction.correct,total?.prediction.incorrect,total?.lock.correct,total?.lock.incorrect,...reports.map(r=>r.rounds+'|'+r.enabled),behaviorStorageOK].join('|');
+  const now=Date.now(),history=marketState.history,first=history[0],reports=Patterns&&behaviorLearning?[Patterns.report(behaviorLearning,15)]:[];
+  const total=marketState.cohortStats?.['Polymarket|15'],lifetime=marketState.verifiedStats?.['Polymarket|15'];
+  const eligible=r=>r.market==='Polymarket'&&r.h===15&&!r.manual&&r.time>=Markets.COHORT_START;
+  const hasCall=r=>[r.prediction,r.lock].some(p=>p?.result==='PENDING'||p?.result==='EXPIRED');
+  const pending=Object.values(marketState.rounds).filter(r=>eligible(r)&&hasCall(r)&&r.target<=now).length;
+  const active=Object.values(marketState.rounds).filter(r=>eligible(r)&&hasCall(r)&&r.target>now).length;
+  const retry=Markets.settlementCandidates(marketState,now).filter(r=>eligible(r)&&!marketState.rounds[r.id]&&hasCall(r)).length;
+  const key=[history.length,first?.id,first?.resolvedAt,first?.prediction?.result,first?.lock?.result,total?.prediction.correct,total?.prediction.incorrect,total?.lock.correct,total?.lock.incorrect,lifetime?.prediction.correct,lifetime?.prediction.incorrect,pending,active,retry,...reports.map(r=>r.rounds+'|'+r.enabled),behaviorStorageOK,storageOK].join('|');
   if(key===lastAccuracyKey)return;lastAccuracyKey=key;
-  const rows=verifiedResults(history.filter(r=>r.time>=Date.UTC(2026,11,27,7,0)));
-  const count=(h,kind)=>{const eligible=rows.filter(r=>r.h===h&&r[kind]),correct=eligible.filter(r=>r[kind].result==='CORRECT').length,wrong=eligible.length-correct,n=correct+wrong;return {correct,wrong,n,accuracy:n?(100*correct/n).toFixed(1)+'%':'—'};};
+  const rows=verifiedResults(history.filter(r=>r.time>=Markets.COHORT_START));
+  const count=(h,kind)=>{const matches=rows.filter(r=>r.h===h&&r[kind]),correct=total?.[kind]?.correct??matches.filter(r=>r[kind].result==='CORRECT').length,wrong=total?.[kind]?.incorrect??matches.length-correct,n=correct+wrong;return {correct,wrong,n,accuracy:n?(100*correct/n).toFixed(1)+'%':'—'};};
   const counts=(x)=>'<span class="up">'+x.correct+' correct</span><span class="muted"> / </span><span class="down">'+x.wrong+' wrong</span>';
   const p=count(15,'prediction'),l=count(15,'lock');
   const rightShare=p.n?100*p.correct/p.n:0;
   const distribution=p.n?'<div class="outcome-bar" role="img" aria-label="'+p.correct+' right and '+p.wrong+' wrong"><span class="right" style="width:'+rightShare+'%"></span><span class="wrong" style="width:'+(100-rightShare)+'%"></span></div>':'<small class="muted">Waiting for verified outcomes</small>';
   totals.innerHTML='<div class="accuracy-summary"><div><small>Test accuracy · Dec 27 onward</small><strong>'+p.accuracy+'</strong></div><small>'+p.n+' settled predictions</small></div><div class="accuracy-card accuracy-correct"><small>RIGHT / CORRECT</small><strong class="up">'+p.correct+'</strong></div><div class="accuracy-card accuracy-wrong"><small>WRONG / INCORRECT</small><strong class="down">'+p.wrong+'</strong></div><div class="accuracy-comparison">'+distribution+'</div><div class="accuracy-lock-count"><small>Lock accuracy · '+l.accuracy+'</small><div>'+counts(l)+'</div></div>';
+  const settled=rows[0]?.target;
+  status('settlementStatus',(active?active+' active round · ':'')+(pending?pending+' awaiting official settlement · ':'')+(retry?retry+' delayed round(s) retrying · ':'')+(settled?'Last verified round: '+fmt(settled):'No verified result in this test period yet')+(storageOK?'':' · browser storage unavailable'));
+  const all=lifetime?.prediction;
+  status('lifetimeAccuracy',all?'All retained verified predictions: '+all.correct+' correct / '+all.incorrect+' incorrect':'');
   const cell=x=>x?'<span class="accuracy-result '+(x.result==='CORRECT'?'up':'down')+'">'+esc(x.result==='CORRECT'?'CORRECT':'WRONG')+'</span><small>'+dirName(x.direction)+'</small>':'<small>—</small>';
   const when=t=>new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(t);
   list.innerHTML=rows.slice(0,15).map(r=>'<tr><td><b>'+dirName(r.actual)+'</b><small>'+esc(when(r.target))+' ET</small></td><td>'+cell(r.prediction)+'</td><td>'+cell(r.lock)+'</td></tr>').join('')||'<tr><td colspan="3" class="muted">Waiting for verified settled predictions.</td></tr>';
@@ -580,7 +589,7 @@ function render(){
   status('clock',fmt(Date.now()));status('price',money(price));status('age',eventTime?Math.max(0,(Date.now()-eventTime)/1000).toFixed(1)+'s':'—');status('latency',eventTime?'Exchange → browser: ~'+(receivedAt-eventTime)+' ms (clock-dependent)':'Exchange → browser: —');status('processing','Local tick processing: '+(processing===null?'—':processing.toFixed(3)+' ms'));
   status('predictionProcessing','Full prediction calculation: '+(forecastProcessing===null?'—':forecastProcessing.toFixed(3)+' ms')+' · 33 ms foreground display target');
   const p95=percentile95(processingSamples),displayP95=percentile95(displayDelaySamples);
-  status('qualityStatus','v28 · '+(qualityCache?qualityCache.rounds+' verified research rounds · '+(qualityCache.phases.some(x=>x.calibration.pass)?'calibration validated':'calibration collecting')+(qualityStorageOK?'':' · storage unavailable'):'Research loading')+(p95===null?'':' · calc p95 '+p95.toFixed(2)+' ms')+(displayP95===null?'':' · UI dispatch p95 '+displayP95.toFixed(1)+' ms')+(eventTime?' · feed ~'+(receivedAt-eventTime)+' ms':'')+(directBenchmark(Date.now())?' · TWAP live':'')+(Number.isFinite(sources.research?.rounds)&&sources.research?.status==='Live research'&&Date.now()-sources.research.receivedAt<30000?' · server '+sources.research.rounds+' research rounds':''));
+  status('qualityStatus','v29 · '+(qualityCache?qualityCache.rounds+' verified research rounds · '+(qualityCache.phases.some(x=>x.calibration.pass)?'calibration validated':'calibration collecting')+(qualityStorageOK?'':' · storage unavailable'):'Research loading')+(p95===null?'':' · calc p95 '+p95.toFixed(2)+' ms')+(displayP95===null?'':' · UI dispatch p95 '+displayP95.toFixed(1)+' ms')+(eventTime?' · feed ~'+(receivedAt-eventTime)+' ms':'')+(directBenchmark(Date.now())?' · TWAP live':'')+(Number.isFinite(sources.research?.rounds)&&sources.research?.status==='Live research'&&Date.now()-sources.research.receivedAt<30000?' · server '+sources.research.rounds+' research rounds':''));
   status('connection',fresh()?venue+' • '+(venue==='Coinbase'&&ws?.readyState===1?'WebSocket + REST':'REST fallback')+(marketError?' • '+marketError:''):marketError||'Waiting for fresh BTC data');
   const now=Date.now();sampleExtras(now);processRounds(now);if(quoteDirty||!fresh(now)||!Object.keys(baseForecasts).length)recalc();
   const boundaryKey=H.map(h=>Model.roundStart(now,h)).join('|');if(lastUI!==boundaryKey){lastUI=boundaryKey;dirty=true;}
@@ -626,12 +635,45 @@ $('manualApply').onclick=()=>{
   else status('manualFeedback','Target unchanged or already verified.');
 };
 $('manualClear').onclick=()=>{const s=selectedManualSlot();if(!s||!Object.hasOwn(chartCorrections,s.id))return;delete chartCorrections[s.id];saveCorrections();dirty=true;render();draw();status('manualFeedback','Graph correction cleared. Using automatic target.');};
+// Display-only technical overlays, computed from actual contiguous spot candles.
+function chartIndicators(rows){
+  const points=[];let segment=[],e9=null,e21=null,e12=null,e26=null,signal=null;
+  for(const c of rows){
+    if(segment.length&&c.time!==segment.at(-1).time+M){segment=[];e9=e21=e12=e26=signal=null;}
+    segment.push(c);
+    const step=(prior,p)=>prior===null?c.close:prior+(c.close-prior)*2/(p+1);
+    e9=step(e9,9);e21=step(e21,21);e12=step(e12,12);e26=step(e26,26);
+    const macd=e12-e26;signal=signal===null?macd:signal+(macd-signal)*.2;
+    points.push({time:c.time,ema9:segment.length>=9?e9:null,ema21:segment.length>=21?e21:null,macd:segment.length>=34?macd-signal:null});
+  }
+  const last=segment.at(-1),rsiRows=segment.slice(-15);let rsi=null;
+  if(rsiRows.length===15){let gain=0,loss=0;for(let i=1;i<15;i++){const d=rsiRows[i].close-rsiRows[i-1].close;gain+=Math.max(d,0);loss+=Math.max(-d,0);}rsi=gain===0&&loss===0?50:loss===0?100:100-100/(1+gain/loss);}
+  const recent=segment.slice(-30);let trend=null;
+  if(recent.length===30){
+    const n=recent.length,mx=(n-1)/2,my=recent.reduce((sum,c)=>sum+c.close,0)/n;
+    let num=0,den=0;for(let i=0;i<n;i++){num+=(i-mx)*(recent[i].close-my);den+=(i-mx)**2;}
+    const slope=num/den;
+    trend={from:recent[0].time,to:last.time,first:my-slope*mx,last:my+slope*mx,slope,support:Math.min(...recent.map(c=>c.low)),resistance:Math.max(...recent.map(c=>c.high))};
+  }
+  return {points,trend,rsi,macd:points.at(-1)?.macd??null};
+}
+function showChartIndicators(ind){
+  const last=ind.points.at(-1);
+  status('emaReadout',Number.isFinite(last?.ema9)&&Number.isFinite(last?.ema21)?(last.ema9>last.ema21?'Bullish':last.ema9<last.ema21?'Bearish':'Flat'):'—');
+  status('rsiReadout',Number.isFinite(ind.rsi)?ind.rsi.toFixed(1)+(ind.rsi>=70?' · high':ind.rsi<=30?' · low':''):'—');
+  status('macdReadout',Number.isFinite(ind.macd)?(ind.macd>=0?'+':'')+ind.macd.toFixed(2):'—');
+  status('trendReadout',ind.trend?(ind.trend.slope>=0?'+':'')+ind.trend.slope.toFixed(2)+' $/min':'—');
+}
 function draw(){
   const canvas=$('chart'),rect=canvas.getBoundingClientRect(),w=rect.width,h=rect.height;if(!w||!h)return;
   const d=Math.min(devicePixelRatio||1,3),pw=Math.round(w*d),ph=Math.round(h*d);
   if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;dirty=true;}if(!dirty)return;dirty=false;
   const ctx=canvas.getContext('2d');if(!ctx)return;ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);
-  const data=candles.slice(-Number($('range').value)).filter(validC);
+  const full=candles.filter(validC),data=full.slice(-Number($('range').value)),ind=chartIndicators(full);
+  showChartIndicators(ind);
+  const enabled=id=>$(id)?.checked!==false;
+  const showEMA=enabled('overlayEMA'),showTrend=enabled('overlayTrend'),showSR=$('overlaySR')?.checked===true;
+  for(const [id,on] of [['legendema9',showEMA],['legendema21',showEMA],['legendtrend',showTrend],['legendsupport',showSR],['legendresistance',showSR]])if($(id))$(id).hidden=!on;
   status('chartStatus',data.length?data.length+' one-minute '+venue+' candles · '+(fresh()?'live':'last available (stale)')+(historyIssue?' · '+historyIssue:''):'Waiting for real candles; no simulated prices.');
   const now=Date.now(),active=Markets.active(now).filter(s=>s.market==='Polymarket'&&s.h===15).map(s=>marketState.rounds[s.id]||(provisionalTargets.has(s.id)?{...s,...provisionalTargets.get(s.id),provisional:true}:null)).filter(r=>r&&Number.isFinite(r.entry)).map(r=>({...r,price:Number.isFinite(chartCorrections[r.id])?chartCorrections[r.id]:r.entry,start:r.time}));
   if(!data.length){
@@ -649,12 +691,27 @@ function draw(){
     }return;
   }
   const activeIds=new Set(active.map(r=>r.id)),histories=marketState.history.filter(p=>p.market==='Polymarket'&&p.h===15&&!activeIds.has(p.id)&&p.target>=data[0].time&&p.time<=data.at(-1).time&&Number.isFinite(p.entry));
+  const visiblePoints=ind.points.filter(p=>p.time>=data[0].time&&p.time<=data.at(-1).time);
   const lineValues=[...active.map(x=>x.price),...histories.map(x=>x.entry)];
+  if(showEMA)for(const v of visiblePoints)for(const k of ['ema9','ema21'])if(Number.isFinite(v[k]))lineValues.push(v[k]);
+  if(showTrend&&ind.trend)lineValues.push(ind.trend.first,ind.trend.last);
+  if(showSR&&ind.trend)lineValues.push(ind.trend.support,ind.trend.resistance);
   const l=8,r=w-77,top=12,b=h-24,hi=Math.max(...data.map(c=>c.high),price||0,...lineValues),lo=Math.min(...data.map(c=>c.low),price||Infinity,...lineValues),pad=Math.max((hi-lo)*.08,.01),min=lo-pad,max=hi+pad,y=p=>b-(p-min)/(max-min)*(b-top);
   ctx.font='10px system-ui';ctx.fillStyle='#9caabd';ctx.strokeStyle='#29384b';
   for(let i=0;i<=4;i++){const py=top+(b-top)*i/4;ctx.beginPath();ctx.moveTo(l,py);ctx.lineTo(r,py);ctx.stroke();ctx.fillText(Math.round(max-(max-min)*i/4).toLocaleString('en-US'),r+5,py+3);}
   const start=data[0].time,end=data.at(-1).time,slots=Math.max(1,(end-start)/M+1),step=(r-l)/slots,xAt=t=>Math.max(l,Math.min(r,l+(t-start)/M*step));
   for(const c of data){const x=l+((c.time-start)/M+.5)*step;ctx.strokeStyle=ctx.fillStyle=c.close>=c.open?'#2cdb9c':'#ff6c7d';ctx.beginPath();ctx.moveTo(x,y(c.high));ctx.lineTo(x,y(c.low));ctx.stroke();ctx.fillRect(x-Math.max(.7,step*.3),Math.min(y(c.open),y(c.close)),Math.max(1.4,step*.6),Math.max(1,Math.abs(y(c.open)-y(c.close))));}
+  const midAt=t=>xAt(t+M/2);
+  const overlayLine=(field,color)=>{
+    ctx.strokeStyle=color;ctx.lineWidth=1.6;ctx.beginPath();let prev=null;
+    for(const p of visiblePoints){
+      if(!Number.isFinite(p[field])){prev=null;continue;}
+      const x=midAt(p.time),py=y(p[field]);if(prev!==null&&p.time===prev+M)ctx.lineTo(x,py);else ctx.moveTo(x,py);prev=p.time;
+    }ctx.stroke();ctx.lineWidth=1;
+  };
+  if(showEMA){overlayLine('ema9','#42d3e8');overlayLine('ema21','#ff9b62');}
+  if(showTrend&&ind.trend){const t=ind.trend;ctx.strokeStyle='#eaf2ff';ctx.lineWidth=1.8;ctx.setLineDash([7,4]);ctx.beginPath();ctx.moveTo(midAt(t.from),y(t.first));ctx.lineTo(midAt(t.to),y(t.last));ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1;}
+  if(showSR&&ind.trend){for(const [value,color] of [[ind.trend.support,'#6dd8aa'],[ind.trend.resistance,'#e988a2']]){ctx.strokeStyle=color;ctx.setLineDash([3,5]);ctx.beginPath();ctx.moveTo(midAt(ind.trend.from),y(value));ctx.lineTo(r,y(value));ctx.stroke();ctx.setLineDash([]);}}
   if(Number.isFinite(price)){ctx.strokeStyle='#eac16b';ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(l,y(price));ctx.lineTo(r,y(price));ctx.stroke();ctx.setLineDash([]);ctx.fillStyle='#eac16b';ctx.fillText(price.toFixed(2),r+4,Math.max(10,y(price)-4));}
   function drawTarget(market,h,value,from,to,current){
     if(to<start||from>end+M)return;
@@ -671,6 +728,7 @@ function draw(){
   ctx.fillStyle='#9caabd';ctx.fillText(fmt(start),l,h-5);ctx.textAlign='right';ctx.fillText(fmt(end),r,h-5);ctx.textAlign='left';
 }
 $('range').onchange=()=>{dirty=true;draw();};
+for(const id of ['overlayEMA','overlayTrend','overlaySR'])if($(id))$(id).onchange=()=>{dirty=true;draw();};
 $('connect').onclick=connectBackend;$('refresh').onclick=()=>{connectBTC();refresh(true);refreshMarketTargets(true);};
 $('reset').onclick=()=>{if(confirm('Erase learning, weights, history and pending forecasts on this browser?')){state=Model.init();marketState=Markets.init();learning=Learn.init();behaviorLearning=Patterns?.init()||null;saveBehavior();if(Quality){qualityState=Quality.init();qualityCache=Quality.build(qualityState);flushQuality();}lastAccuracyKey='';window.BTCShadow?.reset();saveLearning();lastLearningRender=-Infinity;baseForecasts={};marketForecasts={};marketTrackers={};marketAnnounced={};marketPolls.clear();chartCorrections={};saveCorrections();forecasts={};tracker={};announced={};status('flipAnnouncement','');status('marketFlipAnnouncement','');save();saveMarkets();refreshMarketTargets();render();}};
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify({...state,officialMarkets:marketState,continuousLearning:learning,behaviorPatternLearning:behaviorLearning,forecastQuality:qualityState,shadowResearch:window.BTCShadow?.export()},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='btc-learning.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};

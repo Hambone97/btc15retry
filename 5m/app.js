@@ -277,7 +277,7 @@ async function fetchFiveMinuteTarget(s,now,onPartial){
 async function refreshMarketTargets(force=false){
   const now=Date.now();
   if(Markets.expire(marketState,now)){saveMarkets();dirty=true;}
-  const current=activeMarkets(now),old=Object.values(marketState.rounds).filter(r=>r.market==='Polymarket'&&r.h===PRIMARY_H&&!r.manual&&r.target<=now);
+  const current=activeMarkets(now),old=Markets.settlementCandidates(marketState,now).filter(r=>r.h===PRIMARY_H);
   const tail=old.length?Array.from({length:Math.min(4,old.length)},(_,i)=>old[(marketCursor+i)%old.length]):[];
   marketCursor+=tail.length;
   const requests=[...current,...tail.map(r=>Markets.spec(r.market,r.h,r.time))];
@@ -289,7 +289,7 @@ async function refreshMarketTargets(force=false){
   for(const id of gammaListPolls.keys())if(!wanted.has(id))gammaListPolls.delete(id);
   for(const [id,p] of marketRequests)if(!wanted.has(id)||now-p.at>19000){if(wanted.has(id)&&p.backend)backendCooldownUntil=now+30000;marketRequests.delete(id);}
   const due=requests.filter(r=>{
-    const record=marketState.rounds[r.id],delay=r.target<=now?30000:!record||record.manual?12000:15000;
+    const record=marketState.rounds[r.id],delay=r.target<=now?(record?30000:60000):!record||record.manual?12000:15000;
     return !marketRequests.has(r.id)&&(force||now-(marketPolls.get(r.id)||0)>=delay);
   });
   if(!due.length){refreshMarketBooks(force);return;}
