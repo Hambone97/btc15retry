@@ -1,3 +1,10 @@
+## v29.1 — outcome recovery and chart indicators
+
+- The separate 5- and 15-minute test cohorts remain anchored at December 27, 2026, 2 AM Eastern. Its verified prediction/lock totals are persisted separately from lifetime totals, migrated from retained history without erasing learning, and do not decline as old history is pruned.
+- After contract close, recheck the matching provider result even if the initial Gamma response lacks the final price. Accept exact completed prices or an explicitly resolved, closed binary winner; live prices/odds and manual targets never score. Recovery retries retained, previously expired verified calls for up to 24 hours after their close; never backdate a call or count a result twice. Already expired learning observations are not resurrected.
+- Each horizon’s outcome card exposes active and awaiting-settlement rounds, delayed retries, the last verified outcome and all retained verified totals. Counters remain browser-local; a closed browser cannot record new predictions, and these are directional accuracy figures, not trading profitability.
+- Display-only chart indicators share the real one-minute spot candles: EMA 9/21, 30-candle linear regression, optional 30-candle support/resistance, RSI 14 and MACD histogram. Gaps reset indicator warm-up. Overlay toggles do not alter model weights, predictions, or lock policy.
+
 # BTC Adaptive Predictor
 
 ## v28 — frame-scheduled display and leaner feature extraction

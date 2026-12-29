@@ -62,13 +62,17 @@ test('socket book preserves depth for validated deltas and never extends depth o
  const stale=send({event_type:'best_bid_ask',best_bid:'.49',best_ask:'.50'},now+6000);assert.equal(stale.bidDepth,undefined);
  const mismatch=send({event_type:'best_bid_ask',best_bid:'.48',best_ask:'.50'},now+7000);assert.equal(mismatch.bidDepth,undefined);assert(!books.has('42'));
 });
-test('71% market lock remains first eligible verified tick, not a guarantee or a new threshold',()=>{
+test('71% market lock requires three distinct trades and two seconds of sustained evidence',()=>{
  const state=Markets.init();Markets.ingest(state,data,start+1000);
  const r=state.rounds[slot.id];Markets.updatePrediction(r,forecast,obs(start+2000));const tracker={},st={monitors:{['15|'+start]:r}};
  assert.equal(Model.MARKET_LOCK_PROBABILITY,.71);
  Model.observeRound(st,15,tracker,forecast,obs(start+2000,1),{officialMarket:true,directionalEstimate:.709});
  assert.equal(r.lock,null);
- assert(Model.observeRound(st,15,tracker,forecast,obs(start+2100,2),{officialMarket:true,directionalEstimate:.71}));
+ Model.observeRound(st,15,tracker,forecast,obs(start+2100,2),{officialMarket:true,directionalEstimate:.71});
+ assert.equal(r.lock,null);
+ Model.observeRound(st,15,tracker,forecast,obs(start+3100,3),{officialMarket:true,directionalEstimate:.71});
+ assert.equal(r.lock,null);
+ assert(Model.observeRound(st,15,tracker,forecast,obs(start+4100,4),{officialMarket:true,directionalEstimate:.71}));
  assert.equal(r.lock.estimatedProbability,.71);assert.equal(r.lock.calibrated,false);
 });
 function appHarness(fetch){
