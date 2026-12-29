@@ -61,12 +61,12 @@ test('dashboard renders both market cards, overlays and separate verified result
   for(const range of ['5','15','60']){
     strokes.length=0;ids.get('range').value=range;ids.get('range').onchange();
     assert.match(ids.get('chartStatus').textContent,new RegExp('^'+range+' one-minute'));
-    for(const color of ['#53c9ff','#c694ff','#ffb35c','#70e1d5','#f1f5f9','#9caabd'])assert.ok(strokes.includes(color),'missing '+color+' in '+range+' minute chart');
+    for(const color of ['#53c9ff','#c694ff','#ffb35c','#70e1d5','#f1f5f9','#6dd8aa','#e988a2'])assert.ok(strokes.includes(color),'missing '+color+' in '+range+' minute chart');
   }
   assert.doesNotMatch(read('index.html'),/<option value="(120|240)">/);
   assert.match(read('index.html'),/<option value="15" selected>/);
-  assert.equal(run(s,"chartEMA([{time:0,close:1},{time:60000,close:2},{time:180000,close:3}],2).length"),1);
-  assert.equal(run(s,"chartTrend([{time:0,close:2},{time:60000,close:4},{time:180000,close:8}])[1].value"),8);
+  assert.match(ids.get('rsiReadout').textContent,/^\d/);
+  assert.match(ids.get('trendReadout').textContent,/\$\/min/);
 
   failHistory=true;await run(s,'refresh(true)');failHistory=false;run(s,'render()');
   assert.match(ids.get('connection').textContent,/History repair retrying/);
@@ -99,8 +99,8 @@ test('dashboard renders both market cards, overlays and separate verified result
   assert.equal(run(s,"Learn.report(learning,'Spot|5').rounds"),1);
   assert.equal(run(s,"Learn.report(learning,'Polymarket|5').rounds"),1);
   const verified=run(s,"Markets.spec('Polymarket',5,"+String(base-5*minute)+")");
-  s.verifiedFixture={...verified,entry:92500,verifiedAt:verified.time+1000,resolvedAt:verified.target,actual:-1,prediction:{direction:1,at:verified.time+2000,result:'INCORRECT'}};
-  run(s,'marketState.history.unshift(verifiedFixture);renderAccuracy()');
+  s.verifiedFixture=verified;
+  run(s,"Markets.ingest(marketState,{...verifiedFixture,marketId:verifiedFixture.slug,entry:92500},verifiedFixture.time+1000);Markets.updatePrediction(marketState.rounds[verifiedFixture.id],{direction:1,agreement:80},{now:verifiedFixture.time+2000,receivedAt:verifiedFixture.time+2000,eventTime:verifiedFixture.time+2000,venue:'Coinbase',price:92520});Markets.ingest(marketState,{...verifiedFixture,marketId:verifiedFixture.slug,entry:92500,actual:-1,exit:92490},verifiedFixture.target+1000);renderAccuracy()");
   assert.match(ids.get('accuracyTotals5').innerHTML,/WRONG \/ INCORRECT<\/small><strong class="down">[1-9]/);
   assert.match(ids.get('accuracyHistory').innerHTML,/5m · DOWN/);
   assert.match(ids.get('accuracyTotals').innerHTML,/WRONG \/ INCORRECT<\/small><strong class="down">0/);

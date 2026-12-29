@@ -44,7 +44,11 @@ test('five-minute official result and lock count only verified predictions, neve
  assert(Markets.updatePrediction(record,f,obs(start+4000,1)));
  M.observeRound(state,5,tracker,f,obs(start+4000,1),{officialMarket:true,directionalEstimate:.709});
  assert.equal(record.lock,null);
- assert(M.observeRound(state,5,tracker,f,obs(start+4100,2),{officialMarket:true,directionalEstimate:.71}));
+ M.observeRound(state,5,tracker,f,obs(start+4100,2),{officialMarket:true,directionalEstimate:.71});
+ assert.equal(record.lock,null);
+ M.observeRound(state,5,tracker,f,obs(start+5100,3),{officialMarket:true,directionalEstimate:.71});
+ assert.equal(record.lock,null);
+ assert(M.observeRound(state,5,tracker,f,obs(start+6100,4),{officialMarket:true,directionalEstimate:.71}));
  assert.equal(record.lock.estimatedProbability,.71);
  assert(Markets.ingest(s,{...d,exit:50001,actual:1},round.target+1));
  assert.equal(s.verifiedStats['Polymarket|5'].prediction.correct,1);

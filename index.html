@@ -29,6 +29,16 @@ header #clock{font-size:13px}
 .chart-key .levels{border-top-style:dotted;border-color:#9caabd}
 .chart-key .fifteen{border-color:#c694ff}
 .chart-key .spot{border-top-style:dashed;border-color:#eac16b}
+.chart-controls{display:flex;flex-wrap:wrap;gap:8px 14px;margin:9px 0 5px;font-size:12px;color:var(--text)}
+.chart-controls label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.chart-controls input{width:15px;height:15px;min-width:15px;accent-color:#91b9ff;margin:0;padding:0}
+.chart-key .ema9{border-color:#ffb35c}.chart-key .ema21{border-color:#70e1d5}.chart-key .trend{border-color:#f1f5f9;border-top-style:dashed}
+.chart-key .support{border-color:#6dd8aa;border-top-style:dotted}.chart-key .resistance{border-color:#e988a2;border-top-style:dotted}
+.chart-readouts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:12px}
+.chart-readouts>div{border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:#101825;min-width:0}
+.chart-readouts small{display:block;font-size:10px;color:var(--muted)}
+.chart-readouts b{display:block;font-variant-numeric:tabular-nums;font-size:12px;overflow-wrap:anywhere}
+@media(max-width:500px){.chart-readouts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .market-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .round-panel .sectiontop h2{margin:0;font-size:16px}
 .chart-indicators{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:8px;color:var(--muted);font-size:12px}
@@ -103,9 +113,12 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
       <option value="5">5 minutes</option><option value="15" selected>15 minutes</option><option value="60">1 hour</option>
     </select>
   </div>
-  <div class="chart"><canvas id="chart" aria-label="Live BTC candlestick chart with 5-minute and 15-minute targets, moving averages, trend and support/resistance"></canvas></div>
-  <div class="chart-key" aria-label="Chart line key"><span><i class="five"></i>5m target</span><span><i class="fifteen"></i>15m target</span><span><i class="spot"></i>BTC spot</span><span><i class="ema9"></i>EMA 9</span><span><i class="ema21"></i>EMA 21</span><span><i class="trend"></i>Trend</span><span><i class="levels"></i>Support / resistance</span></div>
-  <div class="chart-indicators"><span>RSI (14): <b id="chartRSI">—</b></span><span>MACD: <b id="chartMACD">—</b></span><span>EMA periods use 1-minute candles</span></div>
+  <div class="chart-controls" aria-label="Chart overlays">
+    <label><input type="checkbox" id="overlayEMA" checked> EMA 9 / 21</label><label><input type="checkbox" id="overlayTrend" checked> 30m trend</label><label><input type="checkbox" id="overlaySR" checked> Support / resistance</label>
+  </div>
+  <div class="chart"><canvas id="chart" aria-label="Live BTC candlestick chart with 5- and 15-minute targets, moving averages, trend and optional support and resistance"></canvas></div>
+  <div class="chart-key" aria-label="Chart line key"><span><i class="five"></i>5m target</span><span><i class="fifteen"></i>15m target</span><span><i class="spot"></i>BTC spot</span><span id="legendema9"><i class="ema9"></i>EMA 9</span><span id="legendema21"><i class="ema21"></i>EMA 21</span><span id="legendtrend"><i class="trend"></i>30m trend</span><span id="legendsupport"><i class="support"></i>Support</span><span id="legendresistance"><i class="resistance"></i>Resistance</span></div>
+  <div class="chart-readouts" aria-label="Technical indicators"><div><small>EMA trend</small><b id="emaReadout">—</b></div><div><small>RSI 14</small><b id="rsiReadout">—</b></div><div><small>MACD histogram</small><b id="macdReadout">—</b></div><div><small>30m slope</small><b id="trendReadout">—</b></div></div>
   <p id="chartStatus" class="muted">Waiting for real candles…</p>
 </section>
 <div id="marketFlipAnnouncement" class="sr-only" role="status" aria-live="polite"></div>
@@ -118,15 +131,15 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
     <div class="accuracy-card accuracy-correct"><small>RIGHT / CORRECT</small><strong class="up">0</strong></div>
     <div class="accuracy-card accuracy-wrong"><small>WRONG / INCORRECT</small><strong class="down">0</strong></div>
     <div class="accuracy-comparison"><small>Waiting for verified outcomes</small></div>
+  </div><p id="settlementStatus" class="outcome-note"></p><p id="lifetimeAccuracy" class="outcome-note"></p>
   </div>
-  </div>
-  <div class="outcome-horizon"><h3>5-minute</h3><div class="accuracy-totals" id="accuracyTotals5"><small>Waiting for verified outcomes</small></div></div>
-  <p class="outcome-note">Verified test results from retained history since Dec 27, 2:00 AM ET · updates after each settled round</p>
+  <div class="outcome-horizon"><h3>5-minute</h3><div class="accuracy-totals" id="accuracyTotals5"><small>Waiting for verified outcomes</small></div><p id="settlementStatus5" class="outcome-note"></p><p id="lifetimeAccuracy5" class="outcome-note"></p></div>
+  <p class="outcome-note">Verified test period starts Dec 27, 2:00 AM ET. Only official settled outcomes count.</p>
 </section>
 <section class="panel" aria-labelledby="outcomeHistoryHeading">
   <h2 id="outcomeHistoryHeading">5- and 15-Minute Outcome History</h2>
   <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
-  <p class="muted">Recent verified 5- and 15-minute test results since Dec 27, 2:00 AM ET. Pending, unverified, expired and invalidated calls are excluded. Lock totals include prior thresholds.</p>
+  <p class="muted">Recent verified 5- and 15-minute test results since Dec 27, 2:00 AM ET. Pending, unverified and invalidated calls do not count. Delayed official settlements can recover previously expired verified calls. Lock totals include prior thresholds.</p>
   <p id="patternProgress" class="muted">Pattern learner is loading…</p>
 </section>
 <details class="panel" style="font-size:13px"><summary>Optional private data backend</summary><p class="muted">Connect an already hosted server for Chainlink TWAP data. Enter the server token privately.</p><input id="backendUrl" type="url" placeholder="https://your-server" aria-label="Backend URL"><input id="backendToken" type="password" autocomplete="off" placeholder="Private dashboard token" aria-label="Private dashboard token"><button id="connect" type="button">Connect</button><div id="backendStatus" class="muted"></div></details>
@@ -150,12 +163,12 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
   <button id="refresh" type="button">Refresh</button><button id="reset" type="button">Reset</button>
 </div>
 </main>
-<script src="model.js?v=18"></script><script src="market-targets.js?v=18"></script><script src="continuous-learning.js?v=16"></script><script src="order-flow.js?v=1"></script>
+<script src="model.js?v=18"></script><script src="market-targets.js?v=29.1"></script><script src="continuous-learning.js?v=16"></script><script src="order-flow.js?v=1"></script>
 <script src="cross-exchange.js?v=2"></script>
 <script src="confidence-calibration.js?v=1"></script>
 <script src="historical-replay.js?v=1"></script>
 <script src="model-promotion.js?v=1"></script>
 <script src="mistake-analysis.js?v=1"></script>
 <script src="signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=2"></script><script src="app.js?v=29"></script></body></html>
+<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=2"></script><script src="app.js?v=29.1"></script></body></html>
 
