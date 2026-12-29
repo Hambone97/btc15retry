@@ -243,8 +243,8 @@
     async function gamma(){
       let first=null,lastError=null;
       for(const uri of [url(s),gammaQuery(s)]){
-        try{const raw=await get(uri),r=parse(s,raw,now);if(r){event=raw;if(now<s.target)onPartial(r);if(!first||settled(r)&&!settled(first)||valid(r)&&!valid(first)&&!settled(first))first=r;
-          if(now<s.target?valid(r):valid(r)&&settled(r))return r;}}
+        try{const raw=await get(uri),r=parse(s,raw,now);if(r){event=raw;if(now<s.target)onPartial(r);if(!first||[1,-1].includes(r.actual)&&![1,-1].includes(first.actual)||settled(r)&&!settled(first)||valid(r)&&!valid(first)&&!settled(first))first=r;
+          if(now<s.target?valid(r):[1,-1].includes(r.actual)&&!r.settlementConflict)return r;}}
         catch(e){lastError=e;}
       }
       if(first)return first;if(lastError)throw lastError;return null;
@@ -256,7 +256,7 @@
     const best=validData[0];
     if(best){
       if(best.settlementConflict)return best;
-      const complete=data.find(r=>settled(r)&&(r.entry===null||Math.abs(r.entry-best.entry)<1e-7));
+      const complete=data.find(r=>!r.settlementConflict&&settled(r)&&(r.entry===null||Math.abs(r.entry-best.entry)<1e-7));
       return !settled(best)&&complete?{...best,actual:complete.actual,exit:complete.exit}:best;
     }
     if(now>=s.target){if(data.some(r=>r.settlementConflict))return data.find(r=>r.settlementConflict);const complete=data.find(settled);if(complete)return complete;}
@@ -276,7 +276,7 @@
     const row=stats[key(r.market,r.h)];if(!row)return;
     for(const kind of ['prediction','lock']){const result=verifiedResult(r,r[kind]);if(result)row[kind][result]++;}
   }
-  function init(){return {version:1,rounds:{},stats:Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:empty(),lock:empty()}])),history:[],verifiedStats:verifiedBlank(),cohortStart:COHORT_START,cohortStats:verifiedBlank()};}
+  function init(){return {version:1,earlyCalls:{},recordedStats:verifiedBlank(),recordedCohortStats:verifiedBlank(),rounds:{},stats:Object.fromEntries(markets.map(([m,h])=>[key(m,h),{prediction:empty(),lock:empty()}])),history:[],verifiedStats:verifiedBlank(),cohortStart:COHORT_START,cohortStats:verifiedBlank()};}
   function restore(old){
     const out=init();if(old?.version!==1)return out;
     for(const [m,h] of markets)for(const kind of ['prediction','lock'])for(const k of Object.keys(empty())){
@@ -308,7 +308,48 @@
       out.verifiedStats[k][kind][result]=Math.max(rebuilt[k][kind][result],Number.isSafeInteger(saved)&&saved>=0?saved:0);
       out.cohortStats[k][kind][result]=Math.max(cohort[k][kind][result],Number.isSafeInteger(savedCohort)&&savedCohort>=0?savedCohort:0);
     }
+    // The first directional forecast per contract is the public score. Old
+    // verified-only counters are migrated without erasing learning or history.
+    for(const [id,r] of Object.entries(old.earlyCalls||{})){
+      const s=spec(r?.market,r?.h,r?.time),p=r?.prediction;
+      if(s&&id===s.id&&r.id===id&&r.target===s.target&&r.marketId===s.slug&&p&&[1,-1].includes(p.direction)&&Number.isFinite(p.at)&&p.at>=s.time&&p.at<s.target&&
+        (p.result==='PENDING'||p.result==='EXPIRED'||([1,-1].includes(r.actual)&&r.resolvedAt>=s.target&&p.result===(p.direction===r.actual?'CORRECT':'INCORRECT'))))out.earlyCalls[id]=r;
+    }
+    for(const k of Object.keys(rebuilt))for(const result of ['correct','incorrect']){
+      const all=old.recordedStats?.[k]?.prediction?.[result],cohortTotal=old.recordedCohortStats?.[k]?.prediction?.[result];
+      out.recordedStats[k].prediction[result]=Number.isSafeInteger(all)&&all>=0?all:out.verifiedStats[k].prediction[result];
+      out.recordedCohortStats[k].prediction[result]=old.cohortStart===COHORT_START&&Number.isSafeInteger(cohortTotal)&&cohortTotal>=0?cohortTotal:out.cohortStats[k].prediction[result];
+    }
     return out;
+  }
+  function countRecorded(state,r,result){
+    if(!result)return;
+    const k=key(r.market,r.h);
+    state.recordedStats[k].prediction[result]++;
+    if(r.time>=COHORT_START)state.recordedCohortStats[k].prediction[result]++;
+  }
+  // Record the first fresh directional reading even when the provider has not
+  // yet published the opening price. It is never a verified target or lock.
+  function recordEarly(state,s,f,obs){
+    if(!s||s.market!=='Polymarket'||state.earlyCalls[s.id]||state.rounds[s.id]||state.history.some(r=>r.id===s.id&&[1,-1].includes(r.actual))||
+      ![1,-1].includes(f?.direction)||!Number.isFinite(obs.now)||obs.now<s.time||s.target-obs.now<MIN_LEFT||
+      !Number.isFinite(obs.eventTime)||!Number.isFinite(obs.receivedAt)||obs.eventTime<s.time||obs.eventTime>=s.target||obs.eventTime>obs.now+1000||obs.receivedAt>obs.now||obs.now-obs.eventTime>5000||obs.now-obs.receivedAt>5000)return false;
+    state.earlyCalls[s.id]={...s,marketId:s.slug,prediction:{direction:f.direction,at:obs.now,agreement:f.agreement,price:obs.price,result:'PENDING'}};
+    return true;
+  }
+  function settleEarly(state,data,now){
+    const r=state.earlyCalls[data?.id];
+    if(!r||!['PENDING','EXPIRED'].includes(r.prediction.result)||data.market!==r.market||data.h!==r.h||data.time!==r.time||data.target!==r.target||data.marketId!==r.marketId||now<r.target||data.settlementConflict)return false;
+    const prior=state.history.find(x=>x.id===r.id&&[1,-1].includes(x.actual)&&!x.manual);
+    // Accept a published binary winner or completed official opening/closing
+    // prices. A spot proxy, provisional opening price or odds never settle.
+    const actual=[1,-1].includes(data.actual)?data.actual:prior?.actual;
+    if(![1,-1].includes(actual))return false;
+    r.actual=actual;r.resolvedAt=now;r.exit=positive(data.exit);
+    r.prediction.result=r.prediction.direction===actual?'CORRECT':'INCORRECT';
+    r.prediction.resolvedAt=now;
+    countRecorded(state,r,r.prediction.result.toLowerCase());
+    return true;
   }
   function finish(state,r,actual,exit,now,reason){
     const stats=state.stats[key(r.market,r.h)];
@@ -320,11 +361,16 @@
     }
     r.actual=actual;r.exit=exit;r.resolvedAt=now;
     if(state.verifiedStats)countVerified(state.verifiedStats,r);
+    if(!state.earlyCalls[r.id])countRecorded(state,r,verifiedResult(r,r.prediction));
     if(state.cohortStats&&r.time>=COHORT_START)countVerified(state.cohortStats,r);
     state.history.unshift(r);state.history=state.history.slice(0,1000);
     delete state.rounds[r.id];
   }
   function ingest(state,data,now){
+    const changed=ingestVerified(state,data,now);
+    return settleEarly(state,data,now)||changed;
+  }
+  function ingestVerified(state,data,now){
     if(!data)return false;
     const s=spec(data.market,data.h,data.time);
     if(!s||data.id!==s.id||data.target!==s.target||now<s.time||typeof data.marketId!=='string')return false;
@@ -394,11 +440,15 @@
     const candidates=new Map();
     for(const r of Object.values(state.rounds))if(!r.manual&&r.target<=now&&!settled.has(r.id))candidates.set(r.id,r);
     for(const r of state.history)if(!settled.has(r.id)&&!candidates.has(r.id)&&recoverable(r,now))candidates.set(r.id,r);
+    for(const r of Object.values(state.earlyCalls))if(r.prediction.result==='PENDING'&&r.target<=now&&now-r.target<=SETTLEMENT_RETRY&&!candidates.has(r.id))candidates.set(r.id,r);
     return [...candidates.values()].sort((a,b)=>b.target-a.target);
   }
   function expire(state,now){
     let changed=false;
     for(const r of Object.values(state.rounds))if(now>r.target+RECOVERY){finish(state,r,null,null,now,'EXPIRED');changed=true;}
+    for(const r of Object.values(state.earlyCalls))if(r.prediction.result==='PENDING'&&now>r.target+SETTLEMENT_RETRY){r.prediction.result='EXPIRED';changed=true;}
+    // Retain the latest 1000 early calls. Aggregate scores survive pruning.
+    const ids=Object.keys(state.earlyCalls);if(ids.length>1000){for(const id of ids.sort((a,b)=>state.earlyCalls[b].target-state.earlyCalls[a].target).slice(1000))delete state.earlyCalls[id];changed=true;}
     return changed;
   }
   // Spot trend plus explicitly labeled spot-to-official-target proxy.
@@ -415,6 +465,6 @@
     r.venue=obs.venue;r.prediction={direction:f.direction,at:obs.now,agreement:f.agreement,price:obs.price,result:'PENDING'};
     if(!r.lastDirection)r.lastDirection=f.direction;return true;
   }
-  return {M,RECOVERY,COHORT_START,SETTLEMENT_RETRY,settlementCandidates,markets,spec,active,label,key,url,webPriceUrl,kalshiAlternate,kalshiTicker,kalshiSingle,gammaQuery,parsePolyQuote,parseKalshiQuote,parseBook,parseSocketQuotes,socketBookUpdates,fetchPolyBooks,boundaryFallback,parse,parseWebPrice,fetchTarget,init,restore,verifiedResult,ingest,manualTarget,expire,adjusted,updatePrediction};
+  return {M,RECOVERY,COHORT_START,SETTLEMENT_RETRY,settlementCandidates,markets,spec,active,label,key,url,webPriceUrl,kalshiAlternate,kalshiTicker,kalshiSingle,gammaQuery,parsePolyQuote,parseKalshiQuote,parseBook,parseSocketQuotes,socketBookUpdates,fetchPolyBooks,boundaryFallback,parse,parseWebPrice,fetchTarget,init,restore,verifiedResult,recordEarly,ingest,manualTarget,expire,adjusted,updatePrediction};
 });
 

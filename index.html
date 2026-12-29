@@ -130,16 +130,16 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
     <div class="accuracy-summary"><div><small>Prediction accuracy</small><strong>—</strong></div><small>0 settled predictions</small></div>
     <div class="accuracy-card accuracy-correct"><small>RIGHT / CORRECT</small><strong class="up">0</strong></div>
     <div class="accuracy-card accuracy-wrong"><small>WRONG / INCORRECT</small><strong class="down">0</strong></div>
-    <div class="accuracy-comparison"><small>Waiting for verified outcomes</small></div>
+    <div class="accuracy-comparison"><small>Waiting for official outcomes</small></div>
   </div><p id="settlementStatus" class="outcome-note"></p><p id="lifetimeAccuracy" class="outcome-note"></p>
   </div>
-  <div class="outcome-horizon"><h3>5-minute</h3><div class="accuracy-totals" id="accuracyTotals5"><small>Waiting for verified outcomes</small></div><p id="settlementStatus5" class="outcome-note"></p><p id="lifetimeAccuracy5" class="outcome-note"></p></div>
-  <p class="outcome-note">Verified test period starts Dec 27, 2:00 AM ET. Only official settled outcomes count.</p>
+  <div class="outcome-horizon"><h3>5-minute</h3><div class="accuracy-totals" id="accuracyTotals5"><small>Waiting for official outcomes</small></div><p id="settlementStatus5" class="outcome-note"></p><p id="lifetimeAccuracy5" class="outcome-note"></p></div>
+  <p class="outcome-note">Test period starts Dec 27, 2:00 AM ET. First recorded forecast per market; only official settled outcomes count.</p>
 </section>
 <section class="panel" aria-labelledby="outcomeHistoryHeading">
   <h2 id="outcomeHistoryHeading">5- and 15-Minute Outcome History</h2>
   <table class="accuracy-table"><thead><tr><th>Round / actual</th><th>Prediction</th><th>Lock</th></tr></thead><tbody id="accuracyHistory"></tbody></table>
-  <p class="muted">Recent verified 5- and 15-minute test results since Dec 27, 2:00 AM ET. Pending, unverified and invalidated calls do not count. Delayed official settlements can recover previously expired verified calls. Lock totals include prior thresholds.</p>
+  <p class="muted">First recorded forecasts since Dec 27, 2:00 AM ET, scored only against official Polymarket settlements. Forecasts made while the target is pending are labeled; verified-target learning and lock accuracy remain separate. Pending calls are retried for up to 24 hours.</p>
   <p id="patternProgress" class="muted">Pattern learner is loading…</p>
 </section>
 <details class="panel" style="font-size:13px"><summary>Optional private data backend</summary><p class="muted">Connect an already hosted server for Chainlink TWAP data. Enter the server token privately.</p><input id="backendUrl" type="url" placeholder="https://your-server" aria-label="Backend URL"><input id="backendToken" type="password" autocomplete="off" placeholder="Private dashboard token" aria-label="Private dashboard token"><button id="connect" type="button">Connect</button><div id="backendStatus" class="muted"></div></details>
@@ -163,12 +163,12 @@ footer{text-align:center;margin:10px 0 4px;font-size:12px}
   <button id="refresh" type="button">Refresh</button><button id="reset" type="button">Reset</button>
 </div>
 </main>
-<script src="model.js?v=18"></script><script src="market-targets.js?v=29.1"></script><script src="continuous-learning.js?v=16"></script><script src="order-flow.js?v=1"></script>
+<script src="model.js?v=18"></script><script src="market-targets.js?v=29.2"></script><script src="continuous-learning.js?v=16"></script><script src="order-flow.js?v=1"></script>
 <script src="cross-exchange.js?v=2"></script>
 <script src="confidence-calibration.js?v=1"></script>
 <script src="historical-replay.js?v=1"></script>
 <script src="model-promotion.js?v=1"></script>
 <script src="mistake-analysis.js?v=1"></script>
 <script src="signal-filter.js?v=1"></script>
-<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=2"></script><script src="app.js?v=29.1"></script></body></html>
+<script src="shadow-research.js?v=3"></script><script src="pattern-learning.js?v=2"></script><script src="forecast-quality.js?v=2"></script><script src="app.js?v=29.2"></script></body></html>
 

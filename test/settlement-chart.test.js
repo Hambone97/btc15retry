@@ -99,3 +99,76 @@ test('chart plots spot-candle EMAs, regression and optional range lines; gaps re
  h.els.get('overlaySR').checked=true;h.run('dirty=true;draw()');assert(h.strokes.includes('#6dd8aa'));assert(h.strokes.includes('#e988a2'));
  const gap=h.run('chartIndicators(sample.filter((_,i)=>i!==57))');assert.equal(gap.rsi,null);assert.equal(gap.trend,null);assert.equal(gap.points.at(-1).ema9,null);
 });
+
+const obs=(s,offset=2000)=>({now:s.time+offset,eventTime:s.time+offset,receivedAt:s.time+offset,venue:'Coinbase',price:price+5});
+test('missing opening target no longer prevents either horizon recording, restoring and scoring a real forecast',()=>{
+  let st=Markets.init();
+  const five=Markets.spec('Polymarket',5,start),fifteen=spec();
+  for(const s of [five,fifteen]){
+    assert(Markets.recordEarly(st,s,{direction:1,agreement:65},obs(s)));
+    assert(!Markets.recordEarly(st,s,{direction:-1,agreement:95},obs(s,3000)));
+  }
+  st=Markets.restore(JSON.parse(JSON.stringify(st)));
+  assert.equal(Markets.settlementCandidates(st,fifteen.target+1000).length,2);
+  for(const [s,d] of [[five,1],[fifteen,-1]]){
+    const final=Markets.parse(s,outcome(s,d),s.target+1000);
+    assert(!Markets.ingest(st,Markets.parse(s,outcome(s,d,{resolved:false}),s.target+1000),s.target+1000));
+    assert(!Markets.ingest(st,{...final,marketId:'wrong-contract'},s.target+1000));
+    assert(Markets.ingest(st,final,s.target+1000));
+    assert(!Markets.ingest(st,final,s.target+2000));
+    assert.equal(st.earlyCalls[s.id].prediction.result,d===1?'CORRECT':'INCORRECT');
+  }
+  assert.deepEqual(st.recordedCohortStats['Polymarket|5'].prediction,{correct:1,incorrect:0});
+  assert.deepEqual(st.recordedCohortStats['Polymarket|15'].prediction,{correct:0,incorrect:1});
+  assert.equal(st.verifiedStats['Polymarket|5'].prediction.correct,0);
+  assert.deepEqual(Markets.restore(st).recordedCohortStats,st.recordedCohortStats);
+  assert.equal(Markets.settlementCandidates(st,fifteen.target+1000).length,0);
+});
+test('early forecast does not duplicate a later verified-target forecast or alter verified learning/lock scoring',()=>{
+  const st=Markets.init(),s=spec();
+  assert(Markets.recordEarly(st,s,{direction:-1,agreement:65},obs(s,1000)));
+  call(st,s,1);
+  Markets.ingest(st,Markets.parse(s,outcome(s,1),s.target+1000),s.target+1000);
+  assert.deepEqual(st.recordedCohortStats['Polymarket|15'].prediction,{correct:0,incorrect:1});
+  assert.deepEqual(st.cohortStats['Polymarket|15'].prediction,{correct:1,incorrect:0});
+  assert.equal(st.cohortStats['Polymarket|15'].lock.correct,1);
+  assert.equal(st.history[0].prediction.result,'CORRECT');
+});
+test('never backdate or create a prediction from settlement, stale ticks or HOLD',()=>{
+  const st=Markets.init(),s=spec();
+  assert(!Markets.recordEarly(st,s,{direction:0},obs(s)));
+  assert(!Markets.recordEarly(st,s,{direction:1},{...obs(s),eventTime:s.time-1}));
+  assert(!Markets.recordEarly(st,s,{direction:1},obs(s,s.target-s.time)));
+  assert(!Markets.recordEarly(st,s,{direction:1},obs(s,s.target-s.time-5000)));
+  assert(!Markets.ingest(st,Markets.parse(s,outcome(s,1),s.target+1000),s.target+1000));
+  assert.equal(st.recordedStats['Polymarket|15'].prediction.correct,0);
+});
+test('dashboard records the visible target-pending call and updates both horizon counts after settlement',()=>{
+  const h=harness(),st=Markets.init(),five=Markets.spec('Polymarket',5,start),s=spec();
+  h.sandbox.fixture=st;h.run('marketState=fixture;price=50000;eventTime=receivedAt=Date.now();baseForecasts={5:{direction:1,score:.5,agreement:50},15:{direction:-1,score:-.5,agreement:50}};updateMarketPredictions(null,Date.now(),Markets.active(Date.now()),{5:{},15:{}});renderAccuracy()');
+  assert.equal(st.earlyCalls[five.id].prediction.direction,1);
+  assert.equal(st.earlyCalls[s.id].prediction.direction,-1);
+  assert.match(h.els.get('settlementStatus5').textContent,/1 active round/);
+  h.setNow(s.target+1000);h.run('renderAccuracy()');
+  assert.match(h.els.get('settlementStatus5').textContent,/awaiting official settlement/);
+  for(const r of [five,s])Markets.ingest(st,Markets.parse(r,outcome(r,1),s.target+1000),s.target+1000);
+  h.run('renderAccuracy()');
+  assert.match(h.els.get('accuracyTotals5').innerHTML,/100\.0%/);
+  assert.match(h.els.get('accuracyTotals').innerHTML,/0\.0%/);
+  assert.match(h.els.get('accuracyHistory').innerHTML,/Target pending at call/);
+  assert.match(h.els.get('accuracyHistory').innerHTML,/CORRECT/);
+  assert.match(h.els.get('accuracyHistory').innerHTML,/WRONG/);
+});
+test('migration keeps verified historical counts; valid late settlement remains scoreable after reload',()=>{
+  const old=Markets.init(),s=spec();call(old,s);
+  Markets.ingest(old,Markets.parse(s,outcome(s,1),s.target+1000),s.target+1000);
+  delete old.recordedStats;delete old.recordedCohortStats;delete old.earlyCalls;
+  const st=Markets.restore(old);
+  assert.equal(st.recordedStats['Polymarket|15'].prediction.correct,1);
+  const next=spec(s.target);Markets.recordEarly(st,next,{direction:1},obs(next));
+  const delay=next.target+Markets.RECOVERY+1000;
+  Markets.expire(st,delay);
+  const reloaded=Markets.restore(st);assert.equal(Markets.settlementCandidates(reloaded,delay).length,1);
+  assert(Markets.ingest(reloaded,Markets.parse(next,outcome(next,-1),delay),delay));
+  assert.deepEqual(reloaded.recordedStats['Polymarket|15'].prediction,{correct:1,incorrect:1});
+});
