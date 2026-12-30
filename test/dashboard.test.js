@@ -32,8 +32,8 @@ test('dashboard renders both market cards, overlays and separate verified result
       return {ok:true,json:async()=>({markets:[{ticker:'KXBTC15M-TEST-'+end,close_time:new Date(end).toISOString(),floor_strike:92508,status:'active',yes_bid_dollars:'.49',yes_ask_dollars:'.51',no_bid_dollars:'.49',no_ask_dollars:'.51'}]})};
     }
     if(failHistory&&url.includes('/candles'))throw Error('history offline');
-    const rows=Array.from({length:100},(_,i)=>{
-      const t=Math.floor(now/minute)*minute-(100-i)*minute,close=92500+(t-(base-minute))/minute*20;
+    const rows=Array.from({length:180},(_,i)=>{
+      const t=Math.floor(now/minute)*minute-(180-i)*minute,close=92500+(t-(base-minute))/minute*20;
       return [t/1000,close-15,close+10,close-12,close,1];
     });
     return {ok:true,json:async()=>url.includes('/candles')?rows:{price:String(92500+(now-base)/minute*20),time:new Date(now).toISOString(),trade_id:Math.floor(now/1000)}};
@@ -58,12 +58,13 @@ test('dashboard renders both market cards, overlays and separate verified result
   assert.ok(card.includes('UP mid'));
   assert.match(card,/liveCountdownPolymarket5/);
   assert.match(card,/liveCountdownPolymarket15/);
-  for(const range of ['5','15','60']){
+  for(const range of ['5','15','60','120']){
     strokes.length=0;ids.get('range').value=range;ids.get('range').onchange();
     assert.match(ids.get('chartStatus').textContent,new RegExp('^'+range+' one-minute'));
     for(const color of ['#53c9ff','#c694ff','#ffb35c','#70e1d5','#f1f5f9','#6dd8aa','#e988a2'])assert.ok(strokes.includes(color),'missing '+color+' in '+range+' minute chart');
   }
-  assert.doesNotMatch(read('index.html'),/<option value="(120|240)">/);
+  assert.match(read('index.html'),/<option value="120">2 hours<\/option>/);
+  assert.doesNotMatch(read('index.html'),/<option value="240">/);
   assert.match(read('index.html'),/<option value="15" selected>/);
   assert.match(ids.get('rsiReadout').textContent,/^\d/);
   assert.match(ids.get('trendReadout').textContent,/\$\/min/);
